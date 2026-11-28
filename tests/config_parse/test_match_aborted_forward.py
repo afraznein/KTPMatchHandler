@@ -39,12 +39,14 @@ def test_forward_executes_only_from_the_helper_and_skips_an_empty_id() -> None:
     assert helper.index("if (!matchId[0]) return;") < helper.index("ExecuteForward")
 
 
-def test_fired_from_exactly_the_two_ruled_exits() -> None:
+def test_fired_from_exactly_the_ruled_exits() -> None:
     calls = re.findall(r'fire_match_aborted\([^;]*\);', SOURCE)
     calls = [c for c in calls if "const matchId[]" not in c]
     assert calls == [
+        'fire_match_aborted(g_matchId, savedMatchMap, "abandoned_pending");',
         'fire_match_aborted(savedMatchId, g_currentMap, "secondhalf_cancel");',
         'fire_match_aborted(g_matchId, g_currentMap, "forcereset");',
+        'fire_match_aborted(g_matchId, g_matchMap, "abandoned");',
     ]
 
 
@@ -116,3 +118,33 @@ def test_public_include_matches_every_registered_forward() -> None:
 def test_public_include_has_a_guard() -> None:
     assert "#if defined _ktp_matchhandler_included" in INCLUDE
     assert "#define _ktp_matchhandler_included" in INCLUDE
+
+
+def _restore_not_live_block() -> str:
+    return _between(
+        'ktp_match_teardown_notify(g_matchId, savedMatchMap, "h2_pending_abandoned"',
+        'reset_match_state_after_finalize("h2_pending_abandoned");',
+    )
+
+
+def _map_change_abandon_block() -> str:
+    return _between(
+        "if (g_secondHalfPending && g_matchId[0]) {",
+        "generate_match_id();",
+    )
+
+
+def test_restore_not_live_abandon_fires_after_close_and_before_identity_clear() -> None:
+    block = _restore_not_live_block()
+    fire = 'fire_match_aborted(g_matchId, savedMatchMap, "abandoned_pending");'
+    assert block.index(fire) < block.index("g_matchId[0] = EOS;")
+    assert "g_fwdMatchEnd" not in block
+
+
+def test_map_change_abandon_fires_after_close_and_before_map_and_id_overwrite() -> None:
+    block = _map_change_abandon_block()
+    teardown = 'ktp_match_teardown_notify(g_matchId, g_matchMap, "match_abandoned"'
+    fire = 'fire_match_aborted(g_matchId, g_matchMap, "abandoned");'
+    overwrite = "copy(g_matchMap, charsmax(g_matchMap), g_currentMap);"
+    assert block.index(teardown) < block.index(fire) < block.index(overwrite)
+    assert "g_fwdMatchEnd" not in block
