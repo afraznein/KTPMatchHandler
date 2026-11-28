@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.188"
+#define PLUGIN_VERSION "0.10.189"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -546,7 +546,7 @@ new g_taskUnreadyReminderId = 55607;  // Periodic reminder of unready players
 new g_fwdMatchStart;    // ktp_match_start(matchId[], map[], matchType, half) - half: 1,2,101+
 new g_fwdMatchSideMap;  // ktp_match_side_map(matchId[], map[], matchType[], half, alliesSlot, axisSlot)
 new g_fwdMatchEnd;      // ktp_match_end(matchId[], map[], matchType, team1Score, team2Score)
-new g_fwdMatchAborted;  // ktp_match_aborted(matchId[], map[], matchType, reason[]) - 2nd-half .cancel and .forcereset only
+new g_fwdMatchAborted;  // ktp_match_aborted(matchId[], map[], matchType, reason[]) - closes with no result: 2nd-half .cancel, .forcereset, abandon on map change
 new g_fwdHalfEnd;       // ktp_half_end(matchId[], map[], matchType, half, team1Score, team2Score) - fires at 1st-half end (pre-changelevel)
 
 // ---------- Team Names (customizable) ----------
@@ -6769,6 +6769,7 @@ stock restore_match_context_from_localinfo() {
             if (equal(mode, "h2") && g_matchId[0]) {
                 ktp_match_teardown_notify(g_matchId, savedMatchMap, "h2_pending_abandoned",
                                           "status", "abandoned_pending");
+                fire_match_aborted(g_matchId, savedMatchMap, "abandoned_pending");
             }
             log_ktp("event=MATCH_CONTEXT_ABANDONED saved_map=%s current_map=%s match_id=%s reason=not_live",
                     savedMatchMap, g_currentMap, g_matchId);
@@ -11006,6 +11007,8 @@ public cmd_ready(id) {
                 // Note this path keeps the "reason" key, not "status" — preserved
                 // verbatim rather than unified.
                 ktp_match_teardown_notify(g_matchId, g_matchMap, "match_abandoned", "reason", "abandoned");
+                // matchType is already the new match's here; the renamer closes on match id and port.
+                fire_match_aborted(g_matchId, g_matchMap, "abandoned");
                 log_ktp("event=MATCH_ABANDONED previous_map=%s new_map=%s match_id=%s", g_matchMap, g_currentMap, g_matchId);
             }
             // ===============================================================

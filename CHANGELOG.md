@@ -10,6 +10,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.189] - 2026-11-28
+
+### Fixed
+
+- **`ktp_match_aborted` now also fires when a pending second half is abandoned by a
+  map change.** Both such exits closed the match for HLStatsX and the AC API but fired
+  no forward, so KTPHLTVRecorder never wrote `MATCH_WINDOW_CLOSE` and the demo window
+  stayed open until the renamer's next-match-on-port bound or its 4 h abandon:
+  - the `MATCH_ABANDONED` path in `cmd_ready` (a new match goes live on another map
+    while the second half is pending), `reason` `abandoned`;
+  - the not-live branch of `restore_match_context_from_localinfo` (the map loads as
+    something other than the match map while `h2` is pending), `reason`
+    `abandoned_pending`.
+  Each fires right after `ktp_match_teardown_notify()` and before the match id and
+  map are cleared or overwritten. Neither path fires `ktp_match_end`, so there is no
+  double close. On the `cmd_ready` path `matchType` is already the new match's type,
+  because the start command set it; the renamer closes on match id and port only.
+- `ktp_matchhandler.inc` doc comments list the new reasons. Text only; no signature
+  changed.
+
+---
+
 ## [0.10.188] - 2026-11-25
 
 ### Added
