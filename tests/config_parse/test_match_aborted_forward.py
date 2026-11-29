@@ -46,8 +46,18 @@ def test_fired_from_exactly_the_ruled_exits() -> None:
         'fire_match_aborted(g_matchId, savedMatchMap, "abandoned_pending");',
         'fire_match_aborted(savedMatchId, g_currentMap, "secondhalf_cancel");',
         'fire_match_aborted(g_matchId, g_currentMap, "forcereset");',
-        'fire_match_aborted(g_matchId, g_matchMap, "abandoned");',
+        'fire_match_aborted(g_matchId, g_matchMap, "abandoned", abandonedType[0] ? str_to_num(abandonedType) : -1);',
     ]
+
+
+def test_helper_defaults_to_the_current_type_and_only_the_map_change_abandon_overrides_it() -> None:
+    helper = _between("stock fire_match_aborted(", "stock bool: ac_timeline_should_record()")
+    assert "const reason[], matchType = -1)" in helper
+    assert "if (matchType < 0) matchType = _:g_matchType;" in helper
+    assert "ExecuteForward(g_fwdMatchAborted, ret, matchId, map, matchType, reason);" in helper
+    calls = re.findall(r'fire_match_aborted\(([^;]*)\);', SOURCE)
+    overridden = [c for c in calls if "const matchId[]" not in c and c.count(",") > 2]
+    assert len(overridden) == 1 and '"abandoned"' in overridden[0]
 
 
 def _assert_after_teardown_before_clear(block: str, teardown: str, fire: str) -> None:
@@ -144,7 +154,20 @@ def test_restore_not_live_abandon_fires_after_close_and_before_identity_clear() 
 def test_map_change_abandon_fires_after_close_and_before_map_and_id_overwrite() -> None:
     block = _map_change_abandon_block()
     teardown = 'ktp_match_teardown_notify(g_matchId, g_matchMap, "match_abandoned"'
-    fire = 'fire_match_aborted(g_matchId, g_matchMap, "abandoned");'
+    fire = 'fire_match_aborted(g_matchId, g_matchMap, "abandoned", abandonedType[0] ? str_to_num(abandonedType) : -1);'
     overwrite = "copy(g_matchMap, charsmax(g_matchMap), g_currentMap);"
     assert block.index(teardown) < block.index(fire) < block.index(overwrite)
     assert "g_fwdMatchEnd" not in block
+
+
+def test_map_change_abandon_reports_the_abandoned_matchs_type() -> None:
+    # The start command has already set g_matchType to the new match, so the type
+    # must come from _ktp_mtyp, which the new match does not write until its
+    # proactive save later in the same go-live.
+    block = _map_change_abandon_block()
+    read = "get_localinfo(LOCALINFO_MATCH_TYPE, abandonedType, charsmax(abandonedType));"
+    fire = 'fire_match_aborted(g_matchId, g_matchMap, "abandoned", abandonedType[0] ? str_to_num(abandonedType) : -1);'
+    assert block.index(read) < block.index(fire)
+    golive = _between(block[:60], "public cmd_status(id)")
+    assert golive.index(fire) < golive.index("save_match_context_for_second_half();")
+    assert golive.index(fire) < golive.index("save_ot_state_to_localinfo();")

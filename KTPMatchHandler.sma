@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.189"
+#define PLUGIN_VERSION "0.10.190"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -4809,10 +4809,11 @@ stock ktp_match_teardown_notify(const matchId[], const map[], const flushType[],
 }
 
 // Lets window-keeping consumers (the HLTV recorder) close a match that ends without ktp_match_end.
-stock fire_match_aborted(const matchId[], const map[], const reason[]) {
+stock fire_match_aborted(const matchId[], const map[], const reason[], matchType = -1) {
     if (!matchId[0]) return;
+    if (matchType < 0) matchType = _:g_matchType;
     new ret;
-    ExecuteForward(g_fwdMatchAborted, ret, matchId, map, _:g_matchType, reason);
+    ExecuteForward(g_fwdMatchAborted, ret, matchId, map, matchType, reason);
 }
 
 stock bool: ac_timeline_should_record() {
@@ -11007,8 +11008,10 @@ public cmd_ready(id) {
                 // Note this path keeps the "reason" key, not "status" — preserved
                 // verbatim rather than unified.
                 ktp_match_teardown_notify(g_matchId, g_matchMap, "match_abandoned", "reason", "abandoned");
-                // matchType is already the new match's here; the renamer closes on match id and port.
-                fire_match_aborted(g_matchId, g_matchMap, "abandoned");
+                // g_matchType is already the new match's; _ktp_mtyp still holds this one's until go-live saves.
+                new abandonedType[4];
+                get_localinfo(LOCALINFO_MATCH_TYPE, abandonedType, charsmax(abandonedType));
+                fire_match_aborted(g_matchId, g_matchMap, "abandoned", abandonedType[0] ? str_to_num(abandonedType) : -1);
                 log_ktp("event=MATCH_ABANDONED previous_map=%s new_map=%s match_id=%s", g_matchMap, g_currentMap, g_matchId);
             }
             // ===============================================================
