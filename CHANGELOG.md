@@ -10,6 +10,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.190] - 2026-11-29
+
+### Fixed
+
+- **The map-change abandon's `ktp_match_aborted` now carries the abandoned match's
+  type.** On the `MATCH_ABANDONED` path in `cmd_ready` the start command has already
+  set `g_matchType` to the new match, so 0.10.189 sent the new match's type and
+  KTPHLTVRecorder's `MATCH_WINDOW_CLOSE` line for the abandoned match read the wrong
+  `match_type=`. The type now comes from `_ktp_mtyp`, which holds the pending match's
+  type: it is written at that match's half end and go-live save, every clear of it
+  also clears the pending flag, and the new match does not write it until its own
+  proactive save later in the same go-live. If the key is empty the old behaviour
+  applies.
+- `fire_match_aborted()` takes an optional match type; the other three call sites
+  are unchanged. The forward's signature is unchanged, so KTPHLTVRecorder needs no
+  rebuild.
+
+---
+
 ## [0.10.189] - 2026-11-28
 
 ### Fixed
