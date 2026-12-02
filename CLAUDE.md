@@ -47,21 +47,24 @@ Outputs to `compiled/test/KTPMatchHandler.amxx`, NOT staged to production. Adds 
 - `KTPMatchHandler.sma` - Main plugin source
 - `compile.sh` - WSL compile script; the only supported build path. It generates
   `build_info.inc`, which is what bakes the git SHA into the `.amxx` for
-  `amx_ktp_versions`. `compile.bat` was deleted 2026-08-11: it shelled out to WSL
-  anyway and skipped that step, and the include falls back to
-  `KTP_BUILD_SHA "unknown"` silently.
+  `amx_ktp_versions`. There is no `compile.bat`: one existed, skipped that step,
+  and the include then falls back to `KTP_BUILD_SHA "unknown"` silently.
 - `compiled/` - Compiled .amxx output
+- `ktp_matchhandler.inc` / `ktp_matchhandler_discord.inc` - Forward declarations consumer plugins include; the Discord code split out of the `.sma`
+- `ktp_maps.ini` - CI fixture only; the fleet's copy is owned by `afraznein/KTPDoDServerConfig`
+- `tests/config_parse/` - pytest source and config checks (`config-tests.yml`)
+- `documents/` - Discord template and historical design notes; `research/` - offset and crash research
 - `CHANGELOG.md` - Version history
 - `README.md` - Documentation
 
 ## Server Deployment
 
-Deploy compiled plugin to production servers using Python/Paramiko (preferred over shell SSH).
-
-**Remote Path:** `~/dod-{port}/serverfiles/dod/addons/ktpamx/plugins/KTPMatchHandler.amxx`
-
-See `N:\Nein_\KTP Git Projects\CLAUDE.md` for full paramiko SSH documentation and examples.
-See `N:\Nein_\KTP Git Projects\KTPAmxxCurl\*.py` for working deployment scripts.
+A new build is staged as `KTPMatchHandler.amxx.new` in each instance's plugins dir
+(`~/dod-{port}/serverfiles/dod/addons/ktpamx/plugins/`) and swaps in at the 03:00 ET nightly
+restart — the only activation path for a new binary (see § Technical Notes for why a
+`ktp_maps.ini` edit is different). Stage a wave with `KTPInfrastructure/scripts/stage-wave.py`,
+never by writing `KTPMatchHandler.amxx` directly. The live build's md5 is recorded outside this
+repo (the root `fleet-versions` skill), not here.
 
 ## Related Projects
 - `N:\Nein_\KTP Git Projects\KTPAMXX` - Custom AMX Mod X fork (compiler source)
@@ -72,9 +75,8 @@ See `N:\Nein_\KTP Git Projects\KTPAmxxCurl\*.py` for working deployment scripts.
 1. `KTPMatchHandler.sma` - `#define PLUGIN_VERSION`
 2. `CHANGELOG.md` - Add new version section
 3. `README.md` - **four** version sites, not one: the header, "Current Version",
-   the Quick Reference Card banner, and the footer line. The 0.10.146 and
-   0.10.147 bumps each touched only the header and left the other three at
-   0.10.145.
+   the Quick Reference Card banner, and the footer line. Bumping only the header
+   leaves the other three stale.
 4. `N:\Nein_\KTP Git Projects\TODO.md` - Update completed/pending items
 
 ## Dependencies
@@ -177,8 +179,7 @@ Admin Commands:
 
 ### The pre-match HUDs are no longer baked into the demo — except under a pause
 
-🔻 **FIXED in 0.10.179 (#55, fielded 2026-10-23) — this section asserted the
-pre-fix state and is corrected in place.** `prestart_hud_tick`, `pending_hud_tick`
+**Since 0.10.179** `prestart_hud_tick`, `pending_hud_tick`
 and `show_continuation_pending_hud_internal` now send through `get_players(..., "ch")`,
 which drops HLTV proxies and bots in one call, so the 1-second re-arm no longer
 reaches the proxy and no longer lands in the recording.

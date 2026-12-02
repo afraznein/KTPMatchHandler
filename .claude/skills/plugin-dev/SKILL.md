@@ -5,7 +5,7 @@ description: Use BEFORE writing or modifying any KTPMatchHandler Pawn code — m
 
 # KTPMatchHandler Development
 
-This plugin runs live competitive matches on a production fleet (24 instances).
+This plugin runs live competitive matches on the production fleet.
 A bug here ruins real matches. Follow every rule below; when a rule and your
 instinct disagree, the rule wins — each one was paid for with a production incident.
 
@@ -90,7 +90,7 @@ them raise an error; every one of them presents as the plugin misbehaving.
   `plugin_cfg`, with reminders rather than a single shot.
 
 ## The teardown-exit invariant (most important rule in this file)
-The match state machine has **~10 distinct teardown/exit paths**, not one:
+The match state machine has **many distinct teardown/exit paths**, not one:
 `cmd_cancel` alone has 3 branches; the map-load restore family can bypass
 `end_match_cleanup` entirely; add changelevel interception, `.forcereset`,
 half-end, match-end, OT transitions, and failed-start aborts.
@@ -199,8 +199,8 @@ out to the scratch dir over running tools "in place".
 2. **Commit BEFORE the build you intend to ship.** `compile.sh` generates
    `build_info.inc` from `git rev-parse --short HEAD` and appends **`-dirty`** when
    the tree has uncommitted changes; `ktp_version_reporter` then broadcasts that
-   string fleet-wide. Staging a build made from a dirty tree puts a binary on 24
-   production instances that **advertises itself as dirty and maps to no commit** —
+   string fleet-wide. Staging a build made from a dirty tree puts a binary on every
+   production instance that **advertises itself as dirty and maps to no commit** —
    the exact traceability the version reporter exists to provide. Order is:
    commit → rebuild → stage that rebuild.
    **The rebuild changes the md5** (`build_info.inc` also bakes a per-minute
@@ -216,16 +216,24 @@ out to the scratch dir over running tools "in place".
    does **not** pick up fleet bumps automatically — restage the test build and pin
    `EXPECTED_KTPMATCHHANDLER_VERSION` when the version changes.
 5. **Review**: `ktp-code-review` agent before any fleet stage.
-6. **Fleet stage**: deploy as `.new` via paramiko (see root CLAUDE.md § SSH);
-   verify staged md5 on all 24 active instances. Confirm no OTHER `.new` exists
-   fleet-wide first — one wave per nightly keeps a bad activation attributable.
-7. **Post-activation verify** (after the nightly): 24/24 on the new md5, no
-   leftover `.new`, and check `/tmp` for cores — `find /tmp -maxdepth 1 -name
-   'core.*' -mtime -1` on every host. A game-tree core search proves nothing
-   (matches only core.so/core.ini/core.wav).
+6. **Fleet stage**: `KTPInfrastructure/scripts/stage-wave.py`, run through
+   `run-fleet-script.py` from a detached worktree at `origin/main`, with
+   `--pull-live <dir>` (the fleet keeps no rollback copy) and an
+   `--expect <basename>=<md5>` pin per artifact. It stages `.new` for the
+   03:00 ET swap and verifies the staged md5 on every target instance. Its
+   attribution gate refuses if any OTHER `.new` already exists fleet-wide — one
+   wave per nightly keeps a bad activation attributable; stage every artifact of
+   a wave in one invocation.
+7. **Post-activation verify** (after the nightly): every instance on the new
+   md5, no leftover `.new`, and check `/tmp` for cores — `find /tmp -maxdepth 1
+   -name 'core.*' ! -name '*.bt' ! -name '*.reported' -mtime -1` on every host
+   (without the exclusions the crash reporter's sidecars count as cores). A
+   game-tree core search proves nothing (matches only core.so/core.ini/core.wav).
 
 ## Known dead ends (don't retry)
 - Client scoreboard team names ("Allies"/"Axis") are hardcoded client-side;
   `dodx_set_scoreboard_team_name()` cannot change them.
 - AMX message natives for score broadcast crash — use `dodx_broadcast_team_score()`.
 - `.pause`/`.tac` are disabled by policy; only `.tech` (team-budgeted) exists.
+  The `ktp_pause` console command (ADMIN_RCON) calls the pause countdown
+  directly and bypasses that disable.
