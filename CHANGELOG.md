@@ -10,6 +10,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.192] - 2026-12-02
+
+⚠️ **Needs KTPAmxxCurl 1.3.18-ktp or later on every instance it runs on** (1.4.0-ktp is
+the build that carries it). Older modules point libcurl at a CA path Ubuntu does not
+have, so with verification on every HTTPS call fails with curl code 77: the Discord
+relay at once, and the AC API as soon as `ac.ini` moves to `https://`.
+
+### Security
+
+- **Outbound HTTPS now verifies the server certificate.** Every curl handle the plugin
+  opens carries a secret (`X-Server-Secret` to the AC API, `X-Relay-Auth` to the
+  Discord relay), and every one of them set `CURLOPT_SSL_VERIFYPEER 0`, so anyone on
+  the path could present any certificate and read the secret. All of them now go
+  through one helper, `ktp_curl_tls()`, which sets `VERIFYPEER 1` and `VERIFYHOST 2`.
+  The CA bundle comes from the curl module's own default, so the plugin sets no
+  `CAINFO`. Covers the eight AC calls (announce, roster report, arm, nudge read,
+  match end, weapon timeline, aim geometry, weapon fire) and the five Discord calls
+  (message, simple embed, raw embed, match embed create and update).
+- A plain `http://` URL is unaffected: verification only applies to TLS. The AC base
+  URL is still whatever each instance's `ac.ini` says.
+
+### Tests
+
+- `tests/config_parse/test_curl_tls.py`: every `curl_easy_init()` handle goes through
+  `ktp_curl_tls()` before its perform, no source file sets `VERIFYPEER` or
+  `VERIFYHOST` anywhere else, and the helper sets 1 and 2.
+
+---
+
 ## [0.10.191] - 2026-12-02
 
 ### Fixed

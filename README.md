@@ -1,6 +1,6 @@
 # KTP Match Handler
 
-**Version 0.10.191** - Advanced competitive match management system for Day of Defeat servers
+**Version 0.10.192** - Advanced competitive match management system for Day of Defeat servers
 
 A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-powered pause controls with real-time HUD updates, Discord integration, HLStatsX stats integration, match type differentiation, half tracking with context persistence, and comprehensive logging capabilities.
 
@@ -84,6 +84,9 @@ A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-power
   pause, via the `RH_SV_UpdatePausedHUD` hook.
 - **KTPAmxxCurl** — `ktp_discord` is an unconditional include; Discord *delivery*
   is optional, the module is not.
+  Since 0.10.192 every HTTPS call verifies the server certificate, which needs
+  **KTPAmxxCurl 1.3.18-ktp or later** (it supplies the system CA bundle). On an
+  older module every HTTPS AC and Discord call fails with curl code 77.
 
 **Optional:**
 - Discord configuration in `<configsdir>/discord.ini` — without it the plugin
@@ -1228,7 +1231,7 @@ For support and questions, please open an issue on GitHub.
 
 ## Status
 
-- **Current Version**: v0.10.191
+- **Current Version**: v0.10.192
 - **Status**: Production (fleet-wide on KTP-ReHLDS extension mode; score persistence in live verification)
 - **Tested On**: KTP-ReHLDS + KTP-ReAPI + KTPAMXX 2.7.x (extension mode, no Metamod)
 - **Last Updated**: August 2026
@@ -1240,7 +1243,7 @@ For support and questions, please open an issue on GitHub.
 
 ```
 ╔════════════════════════════════════════════════════════════╗
-║             KTP MATCH HANDLER v0.10.191                    ║
+║             KTP MATCH HANDLER v0.10.192                    ║
 ║              Quick Command Reference                       ║
 ╠════════════════════════════════════════════════════════════╣
 ║  MATCH CONTROL                                             ║
@@ -1278,4 +1281,4 @@ For support and questions, please open an issue on GitHub.
 
 ---
 
-**KTP Match Handler v0.10.191** - Making competitive Day of Defeat matches better, one pause at a time.
+**KTP Match Handler v0.10.192** - Making competitive Day of Defeat matches better, one pause at a time.

@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.191"
+#define PLUGIN_VERSION "0.10.192"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -2887,6 +2887,15 @@ stock safe_sid(const sid[]) {
     return buf1;
 }
 
+#if defined HAS_CURL
+// Every outbound call carries a secret (X-Server-Secret, X-Relay-Auth), so the peer must prove its name.
+// The CA bundle is the curl module's default (1.3.18-ktp+); an older module fails these with code 77.
+stock ktp_curl_tls(CURL:curl) {
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2);
+}
+#endif
+
 // Discord notifications, embeds, roster tracking, config loading
 #include "ktp_matchhandler_discord"
 
@@ -3118,7 +3127,7 @@ stock send_ac_match_announce(const matchId[]) {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_acCurlHeaders);
     curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_acAnnouncePayload);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
@@ -3687,7 +3696,7 @@ stock send_ac_roster_report(const matchId[]) {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_acCurlHeaders);
     // COPYPOSTFIELDS, not POSTFIELDS: curl must own the body across the async
     // boundary, or the next build of this buffer rewrites a request still in flight.
@@ -3903,7 +3912,7 @@ stock ac_arm_send(const phase[], const reason[]) {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_acCurlHeaders);
     curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_acArmBody);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
@@ -4007,7 +4016,7 @@ stock ac_nudge_read() {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_acCurlHeaders);
     curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_acNudgeBody);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
@@ -4262,7 +4271,7 @@ stock send_ac_match_end(const matchId[]) {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_acCurlHeaders);
     curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_acEndPayload);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
@@ -4377,7 +4386,7 @@ stock send_ac_weapon_timeline_batch() {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_acCurlHeaders);
     curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_weaponTimelineJsonBuf);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
@@ -4516,7 +4525,7 @@ stock send_ac_aim_geometry_batch() {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_acCurlHeaders);
     curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_aimGeometryJsonBuf);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
@@ -4643,7 +4652,7 @@ stock send_ac_weapon_fire_batch() {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+    ktp_curl_tls(curl);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_acCurlHeaders);
     curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_fireJsonBuf);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
