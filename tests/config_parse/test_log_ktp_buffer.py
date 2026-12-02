@@ -17,7 +17,11 @@ from functools import lru_cache
 
 from .conftest import REPO_ROOT
 
-SOURCE = (REPO_ROOT / "KTPMatchHandler.sma").read_text(encoding="utf-8")
+# The Discord include is compiled into the plugin, so its log_ktp calls share the buffer.
+SOURCE = "\n".join(
+    (REPO_ROOT / name).read_text(encoding="utf-8")
+    for name in ("KTPMatchHandler.sma", "ktp_matchhandler_discord.inc")
+)
 
 INT_WIDTH = len("-2147483648")
 HEX_WIDTH = len("ffffffff")
