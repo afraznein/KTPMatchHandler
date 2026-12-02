@@ -10,6 +10,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.191] - 2026-12-02
+
+### Fixed
+
+- **A spectator can no longer `.ready`.** `.ready` now requires Allies or Axis (or a
+  rostered player still loading after the map change). In a 2nd-half or OT ready-up a
+  spectator's `.ready` used to join the match roster and count toward a side, so a half
+  could go live a player short. The roster-based ready count also leaves a rostered
+  player who has moved to spectator off both sides.
+- **`.score` in OT round 2 and later.** The round score is now the scoreboard minus the
+  grand total go-live restored, mapped to team identity, and the grand total is no
+  longer double-counted. The Discord embed's OT round line uses the same helper, so it
+  shows the round score in team order instead of the grand totals in side order.
+- **An OT abandoned by a map change closes as aborted.** It fires `ktp_match_aborted`
+  with reason `abandoned_ot` instead of `ktp_match_end` 0-0, and the Discord status
+  reads "MATCH ABANDONED in OT round N" with the score so far (regulation plus the
+  completed OT rounds).
+- **`.setallies` / `.setaxis` are refused after halftime and in OT**, where they renamed
+  the team now on the other side. Only a player on that side, or an RCON admin, may
+  rename a team.
+- **`.setstate` re-sends `ktp_match_side_map`** when it changes the half, so score
+  observers stop crediting each side's points to the other team.
+- **A start refused for an empty match id now resets the server** (the `.forcereset`
+  path) before telling players to re-run the start command. It used to stay flagged
+  live, refusing every start until an admin reset it.
+- A hand-set `_ktp_mode` past the last OT round is clamped to the OT score array.
+
+### Added
+
+- **Wrong `.ktp` / `.ktpOT` passwords are rate limited:** three failures, each within 60 seconds of
+  the last, put that SteamID on a 60-second cooldown (the correct password is refused during it too), and the
+  first cooldown per SteamID posts one notice to the admin Discord channel.
+- **`.tech` answers "Tech pause unavailable on this server, contact an admin"** when
+  ReAPI reports no ReHLDS API (`is_rehlds()` false after a failed handshake), instead
+  of counting down to a pause that does not freeze the server.
+
+### Changed
+
+- `compile.sh` builds in a per-run `mktemp -d` directory, removed on exit, instead of a
+  `/tmp/ktpbuild` shared with the other plugin repos.
+- `config-tests` also runs when only `ktp_matchhandler*.inc` changes, and the `log_ktp`
+  buffer test now renders the Discord include's calls too.
+
+---
+
 ## [0.10.190] - 2026-11-29
 
 ### Fixed

@@ -601,7 +601,7 @@ stock build_scores_field() {
         formatex(g_embedScoresField, charsmax(g_embedScoresField),
             "**Regulation:** %s %d - %d %s^n**OT Round %d:** %d - %d",
             g_team1Name, g_regulationScore[1], g_regulationScore[2], g_team2Name,
-            g_otRound, g_matchScore[1], g_matchScore[2]);
+            g_otRound, ot_live_round_score(1), ot_live_round_score(2));
     } else if (g_currentHalf == 1) {
         // 1st half in progress - just show current score
         formatex(g_embedScoresField, charsmax(g_embedScoresField),

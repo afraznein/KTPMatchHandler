@@ -21,6 +21,7 @@ set -e  # Exit on error
 # never on the exit code.
 _ktp_build_exit() {
     local rc=$?
+    [ -n "${TEMP_BUILD:-}" ] && [ -d "$TEMP_BUILD" ] && rm -rf "$TEMP_BUILD"
     if [ "$rc" -ne 0 ]; then
         echo ""
         echo "========================================"
@@ -86,7 +87,9 @@ STAGE_DIR="${KTP_STAGING_DIR:-/mnt/n/Nein_/KTP Git Projects/KTP DoD Server/serve
 [ -n "${KTP_NO_STAGE:-}" ] && STAGE_DIR="(staging disabled by KTP_NO_STAGE)"
 
 
-TEMP_BUILD="/tmp/ktpbuild"
+# Per-run dir: a fixed path is shared with the other plugin repos, so two builds at
+# once could delete each other's tree or bake each other's build_info.inc.
+TEMP_BUILD=""
 
 # ============================================
 # Validation
@@ -121,11 +124,12 @@ echo "       Compiler: $KTPAMXX_BUILD/amxxpc"
 echo "       Includes: $KTPAMXX_INCLUDES"
 echo
 
-# Create temp build directory — wipe first so re-runs don't accumulate
-# nested include/ dirs from `cp -r src dst` semantics, which silently
-# breaks new shared includes added between runs.
-rm -rf "$TEMP_BUILD"
-mkdir -p "$TEMP_BUILD"
+# Fresh per run, so `cp -r src dst` never nests include/ inside a stale copy.
+TEMP_BUILD="$(mktemp -d /tmp/ktpbuild.XXXXXX)"
+if [ -z "$TEMP_BUILD" ] || [ ! -d "$TEMP_BUILD" ]; then
+    echo "[ERROR] Could not create a temp build directory"
+    exit 1
+fi
 
 # Copy compiler and libraries
 cp "$KTPAMXX_BUILD/amxxpc" "$TEMP_BUILD/"

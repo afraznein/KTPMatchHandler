@@ -44,6 +44,7 @@ def test_fired_from_exactly_the_ruled_exits() -> None:
     calls = [c for c in calls if "const matchId[]" not in c]
     assert calls == [
         'fire_match_aborted(g_matchId, savedMatchMap, "abandoned_pending");',
+        'fire_match_aborted(g_matchId, savedMap, "abandoned_ot");',
         'fire_match_aborted(savedMatchId, g_currentMap, "secondhalf_cancel");',
         'fire_match_aborted(g_matchId, g_currentMap, "forcereset");',
         'fire_match_aborted(g_matchId, g_matchMap, "abandoned", abandonedType[0] ? str_to_num(abandonedType) : -1);',
@@ -171,3 +172,33 @@ def test_map_change_abandon_reports_the_abandoned_matchs_type() -> None:
     golive = _between(block[:60], "public cmd_status(id)")
     assert golive.index(fire) < golive.index("save_match_context_for_second_half();")
     assert golive.index(fire) < golive.index("save_ot_state_to_localinfo();")
+
+
+def _ot_abandon_block() -> str:
+    return _between("// OT was abandoned - restore regulation scores",
+                    'reset_match_state_after_finalize("abandoned");')
+
+
+def test_an_abandoned_ot_closes_as_aborted_not_as_a_result() -> None:
+    block = _ot_abandon_block()
+    teardown = 'ktp_match_teardown_notify(g_matchId, savedMap, "abandoned_ot"'
+    fire = 'fire_match_aborted(g_matchId, savedMap, "abandoned_ot");'
+    assert block.index(teardown) < block.index(fire)
+    assert "g_fwdMatchEnd" not in block
+    # CONTROL: the 2nd-half abandon beside it still reports a result.
+    second_half = _between("// 2nd half was abandoned - we don't know exact 2nd half scores",
+                           "// OT was abandoned - restore regulation scores")
+    assert "ExecuteForward(g_fwdMatchEnd" in second_half
+
+
+def test_an_abandoned_ot_reports_regulation_plus_completed_rounds() -> None:
+    block = _ot_abandon_block()
+    assert "get_localinfo(LOCALINFO_OT_SCORES, otBuf, charsmax(otBuf));" in block
+    assert "parse_ot_scores(otBuf, otScores, MAX_OT_ROUNDS)" in block
+    assert "soFar1 += otScores[r][1];" in block and "soFar2 += otScores[r][2];" in block
+    assert "Score so far: %s %d - %d %s" in block
+    assert "otRound, team1Name, soFar1, soFar2, team2Name" in block
+
+
+def test_include_documents_the_ot_abandon_reason() -> None:
+    assert '("abandoned_ot")' in INCLUDE
