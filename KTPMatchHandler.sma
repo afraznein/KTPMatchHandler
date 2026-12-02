@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.190"
+#define PLUGIN_VERSION "0.10.191"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -6925,6 +6925,7 @@ stock restore_match_context_from_localinfo() {
         // Parse OT round from mode (e.g., "ot3" -> 3)
         g_otRound = str_to_num(mode[2]);
         if (g_otRound < 1) g_otRound = 1;
+        if (g_otRound > MAX_OT_ROUNDS) g_otRound = MAX_OT_ROUNDS;
 
         g_inOvertime = true;
         g_matchLive = false;  // Will become true when OT round goes live
@@ -7212,8 +7213,19 @@ stock finalize_abandoned_match(const mode[], const savedMap[]) {
 
         new otRound = str_to_num(mode[2]);
 
-        log_ktp("event=MATCH_ABANDONED_DETECTED match_id=%s mode=%s map=%s reg=%d-%d ot_round=%d team1=%s team2=%s",
-                g_matchId, mode, savedMap, regScore1, regScore2, otRound, team1Name, team2Name);
+        // Score so far: regulation plus the completed OT rounds. The interrupted
+        // round's partial score is not persisted.
+        new otBuf[128], otScores[MAX_OT_ROUNDS + 1][3];
+        get_localinfo(LOCALINFO_OT_SCORES, otBuf, charsmax(otBuf));
+        new otDone = parse_ot_scores(otBuf, otScores, MAX_OT_ROUNDS);
+        new soFar1 = regScore1, soFar2 = regScore2;
+        for (new r = 1; r <= otDone && r <= MAX_OT_ROUNDS; r++) {
+            soFar1 += otScores[r][1];
+            soFar2 += otScores[r][2];
+        }
+
+        log_ktp("event=MATCH_ABANDONED_DETECTED match_id=%s mode=%s map=%s reg=%d-%d ot_round=%d score_so_far=%d-%d team1=%s team2=%s",
+                g_matchId, mode, savedMap, regScore1, regScore2, otRound, soFar1, soFar2, team1Name, team2Name);
 
         // Close both sinks. Status carries the OT round, so format it first.
         new otStatus[24];
@@ -7227,15 +7239,14 @@ stock finalize_abandoned_match(const mode[], const savedMap[]) {
 
             new abandonedStatus[128];
             formatex(abandonedStatus, charsmax(abandonedStatus),
-                    "MATCH ENDED (OT%d) - Regulation: %s %d - %d %s (tied)",
-                    otRound, team1Name, regScore1, regScore2, team2Name);
+                    "MATCH ABANDONED in OT round %d - Score so far: %s %d - %d %s",
+                    otRound, team1Name, soFar1, soFar2, team2Name);
             send_match_embed_update(abandonedStatus);
         }
         #endif
 
-        // Fire ktp_match_end forward (regulation totals for OT abandon)
-        new ret;
-        ExecuteForward(g_fwdMatchEnd, ret, g_matchId, savedMap, _:g_matchType, regScore1, regScore2);
+        // An OT cut off mid-round has no result, so it closes as aborted, not ended.
+        fire_match_aborted(g_matchId, savedMap, "abandoned_ot");
     }
 
     // ktp_is_match_active() reads these flags, so a stale one keeps the finished
@@ -7771,7 +7782,7 @@ stock on_client_left(id, bool:dropped, const reason[]) {
                         get_user_name(id, name, charsmax(name));
                         get_user_authid(id, sid, charsmax(sid));
                         team_name_from_id(tid, teamName, charsmax(teamName));
-                        // reason last: log_ktp truncates at 256, and a lost tail
+                        // reason last: log_ktp truncates at its buffer size, and a lost tail
                         // must cost the reason rather than a fixed marker.
                         log_ktp("event=ADDITIONAL_DISCONNECT player='%s' steamid=%s team=%s countdown_active=true kind=%s reason='%s'",
                                 name, safe_sid(sid), teamName, dcKind, dcReason);
@@ -7982,7 +7993,10 @@ stock get_ready_counts(&alliesPlayers, &axisPlayers, &alliesReady, &axisReady) {
             // (g_secondHalfPending is true here, so it returns the swapped side).
             new rosterTeam = get_player_roster_team(id);
             new team1Side = team1_current_side();
-            if (rosterTeam == 1) {
+            if (rosterTeam > 0 && !on_match_team(id)) {
+                // Rostered but now spectating: on neither side.
+                tid = 0;
+            } else if (rosterTeam == 1) {
                 tid = team1Side;
             } else if (rosterTeam == 2) {
                 tid = (team1Side == 1) ? 2 : 1;
@@ -8456,6 +8470,14 @@ public cmd_tech_pause(id) {
         return PLUGIN_HANDLED;
     }
 
+    // A failed ReHLDS handshake leaves ReAPI loaded with its pause native stubbed,
+    // so a .tech would count down and then not freeze anything.
+    if (!is_rehlds()) {
+        log_ktp("event=TECH_PAUSE_REFUSED reason=rehlds_api_unavailable map=%s", g_currentMap);
+        client_print(id, print_chat, "[KTP] Tech pause unavailable on this server, contact an admin.");
+        return PLUGIN_HANDLED;
+    }
+
     // Half-end intermission: g_matchLive is still true there (the H1-end path
     // never clears it), so the gate above does NOT cover it. Pausing would
     // fight the queued changelevel and the halftime watchdog — refuse. The
@@ -8577,9 +8599,19 @@ stock cmd_setteam(id, teamId, const teamLabel[], const usage[]) {
         return PLUGIN_HANDLED;
     }
 
-    // Only captains/admins during pre-match
     if (g_matchLive) {
         client_print(id, print_chat, "[KTP] Cannot change team names during live match.");
+        return PLUGIN_HANDLED;
+    }
+
+    // After halftime the sides no longer match team identity, so the names are fixed.
+    if (g_secondHalfPending || g_inOvertime) {
+        client_print(id, print_chat, "[KTP] Team names can only be changed before the 1st half.");
+        return PLUGIN_HANDLED;
+    }
+
+    if (get_user_team_id(id) != teamId && !(get_user_flags(id) & ADMIN_RCON)) {
+        client_print(id, print_chat, "[KTP] Only a player on %s or an admin can rename that team.", teamLabel);
         return PLUGIN_HANDLED;
     }
 
@@ -8652,6 +8684,22 @@ public cmd_resetteamnames(id) {
 
 // ========== SCORE COMMAND ==========
 
+// Go-live restores grand totals to the scoreboard and records them as the base,
+// so the live round is the delta from that base, mapped from side to team.
+stock ot_live_round_score(team) {
+    new side = (team == 1) ? g_otTeam1StartsAs : ((g_otTeam1StartsAs == 1) ? 2 : 1);
+    new score = g_matchScore[side] - g_otScoreBase[side];
+    return (score < 0) ? 0 : score;
+}
+
+stock ot_prior_rounds_score(team) {
+    new total = 0;
+    for (new r = 1; r < g_otRound && r <= MAX_OT_ROUNDS; r++) {
+        total += g_otScores[r][team];
+    }
+    return total;
+}
+
 public cmd_score(id) {
     if (!g_matchLive) {
         client_print(id, print_chat, "[KTP] No live match. Score tracking starts when match goes LIVE.");
@@ -8662,23 +8710,10 @@ public cmd_score(id) {
     update_match_scores_from_dodx();
 
     if (g_inOvertime) {
-        // OT: map side to team identity based on starting side this round
-        new team1Score, team2Score;
-        if (g_otTeam1StartsAs == 1) {
-            team1Score = g_matchScore[1];  // Team 1 is Allies
-            team2Score = g_matchScore[2];  // Team 2 is Axis
-        } else {
-            team1Score = g_matchScore[2];  // Team 1 is Axis
-            team2Score = g_matchScore[1];  // Team 2 is Allies
-        }
-        // Running OT totals from previous rounds
-        new team1OtPrev = 0, team2OtPrev = 0;
-        for (new r = 1; r < g_otRound; r++) {
-            team1OtPrev += g_otScores[r][1];
-            team2OtPrev += g_otScores[r][2];
-        }
-        new team1Grand = g_regulationScore[1] + team1OtPrev + team1Score;
-        new team2Grand = g_regulationScore[2] + team2OtPrev + team2Score;
+        new team1Score = ot_live_round_score(1);
+        new team2Score = ot_live_round_score(2);
+        new team1Grand = g_regulationScore[1] + ot_prior_rounds_score(1) + team1Score;
+        new team2Grand = g_regulationScore[2] + ot_prior_rounds_score(2) + team2Score;
         announce_all("Match Score: %s %d - %d %s (Reg: %d-%d | OT Rd %d: %d-%d)",
             g_team1Name, team1Grand, team2Grand, g_team2Name,
             g_regulationScore[1], g_regulationScore[2],
@@ -8915,6 +8950,71 @@ stock handle_say_command(id, bool:teamOnly) {
     return PLUGIN_CONTINUE;
 }
 
+// ===== Match password guessing limit =====
+// Keyed on SteamID, not slot, so a reconnect does not reset the count. Globals
+// outlive a map change, so a cooldown does too.
+#define PW_FAIL_LIMIT 3
+#define PW_COOLDOWN_SECS 60
+#define PW_TRACK_SLOTS 32
+new g_pwFailSid[PW_TRACK_SLOTS][44];
+new g_pwFailCount[PW_TRACK_SLOTS];
+new g_pwFailUntil[PW_TRACK_SLOTS];
+new g_pwFailLast[PW_TRACK_SLOTS];
+new bool:g_pwFailNotified[PW_TRACK_SLOTS];
+
+// An unused slot has a zero last-seen time, so it is the first one reused.
+stock pw_fail_slot(const sid[], bool:create) {
+    new oldest = 0;
+    for (new i = 0; i < PW_TRACK_SLOTS; i++) {
+        if (g_pwFailSid[i][0] && equal(g_pwFailSid[i], sid)) return i;
+        if (g_pwFailLast[i] < g_pwFailLast[oldest]) oldest = i;
+    }
+    if (!create) return -1;
+    copy(g_pwFailSid[oldest], charsmax(g_pwFailSid[]), sid);
+    g_pwFailCount[oldest] = 0;
+    g_pwFailUntil[oldest] = 0;
+    g_pwFailLast[oldest] = 0;
+    g_pwFailNotified[oldest] = false;
+    return oldest;
+}
+
+stock pw_cooldown_left(const sid[]) {
+    new slot = pw_fail_slot(sid, false);
+    if (slot < 0) return 0;
+    new left = g_pwFailUntil[slot] - get_systime();
+    return (left > 0) ? left : 0;
+}
+
+// Returns true when this failure starts a cooldown.
+stock bool:pw_record_failure(const sid[]) {
+    new slot = pw_fail_slot(sid, true);
+    new now = get_systime();
+    // A typo weeks ago should not count toward tonight's limit.
+    if (now - g_pwFailLast[slot] > PW_COOLDOWN_SECS) g_pwFailCount[slot] = 0;
+    g_pwFailLast[slot] = now;
+    new count = g_pwFailCount[slot] + 1;
+    g_pwFailCount[slot] = count;
+    if (count < PW_FAIL_LIMIT) return false;
+    g_pwFailCount[slot] = 0;
+    g_pwFailUntil[slot] = now + PW_COOLDOWN_SECS;
+    return true;
+}
+
+// The admin notice is sent once per SteamID, not once per cooldown.
+stock bool:pw_claim_notice(const sid[]) {
+    new slot = pw_fail_slot(sid, false);
+    if (slot < 0 || g_pwFailNotified[slot]) return false;
+    g_pwFailNotified[slot] = true;
+    return true;
+}
+
+stock pw_clear_failures(const sid[]) {
+    new slot = pw_fail_slot(sid, false);
+    if (slot < 0) return;
+    g_pwFailCount[slot] = 0;
+    g_pwFailUntil[slot] = 0;
+}
+
 // ===== Start / Pre-Start =====
 // Keep every entry point on one production state-machine implementation.  The
 // public command wrapper owns AMXX argument collection; test mode supplies the
@@ -8995,6 +9095,16 @@ stock match_start_with_args(id, const suppliedArgs[]) {
             return PLUGIN_HANDLED;
         }
 
+        new pwSid[44];
+        get_user_authid(id, pwSid, charsmax(pwSid));
+
+        // Checked before the compare, or the right password would still get through.
+        new cooldown = pw_cooldown_left(pwSid);
+        if (cooldown > 0) {
+            client_print(id, print_chat, "[KTP] Too many wrong match passwords. Try again in %d seconds.", cooldown);
+            return PLUGIN_HANDLED;
+        }
+
         // Case-insensitive password comparison (v0.10.117). Match-day passwords
         // are typed under tournament pressure; capitalization mistakes shouldn't
         // gate the entire OT flow. ktp.ini's `match_password` value is the
@@ -9003,13 +9113,25 @@ stock match_start_with_args(id, const suppliedArgs[]) {
             client_print(id, print_chat, "[KTP] Invalid match password.");
 
             // Log failed attempt
-            new name[32], sid[44], ip[32];
+            new name[32], ip[32];
             get_user_name(id, name, charsmax(name));
-            get_user_authid(id, sid, charsmax(sid));
             get_user_ip(id, ip, charsmax(ip), 1);
-            log_ktp("event=MATCH_START_FAILED reason=invalid_password by='%s' steamid=%s ip=%s", name, safe_sid(sid), ip);
+            log_ktp("event=MATCH_START_FAILED reason=invalid_password by='%s' steamid=%s ip=%s", name, safe_sid(pwSid), ip);
+
+            if (pw_record_failure(pwSid)) {
+                log_ktp("event=MATCH_PASSWORD_COOLDOWN by='%s' steamid=%s ip=%s secs=%d", name, safe_sid(pwSid), ip, PW_COOLDOWN_SECS);
+                client_print(id, print_chat, "[KTP] Too many wrong match passwords. Try again in %d seconds.", PW_COOLDOWN_SECS);
+                if (pw_claim_notice(pwSid) && g_discordRelayUrl[0]) {
+                    new discordDesc[256];
+                    formatex(discordDesc, charsmax(discordDesc),
+                        "**%s** (%s) entered a wrong match password %d times on %s and is on a %d-second cooldown.",
+                        name, pwSid, PW_FAIL_LIMIT, g_currentMap, PW_COOLDOWN_SECS);
+                    send_discord_admin_embed("<:KTP:1002382703020212245> Match Password Attempts", discordDesc, DISCORD_COLOR_ORANGE);
+                }
+            }
             return PLUGIN_HANDLED;
         }
+        pw_clear_failures(pwSid);
     }
 
     // Reset captains for new match
@@ -10478,6 +10600,7 @@ stock execute_setstate(id, const name[], const sid[], const ip[], half, allies, 
             g_currentHalf, g_matchScore[1], g_matchScore[2], g_firstHalfScore[1], g_firstHalfScore[2],
             half, allies, axis, h1t1, h1t2, t1h2, t2h2);
 
+    new oldHalf = g_currentHalf;
     g_currentHalf = half;
     g_matchScore[1] = allies;
     g_matchScore[2] = axis;
@@ -10547,6 +10670,11 @@ stock execute_setstate(id, const name[], const sid[], const ip[], half, allies, 
         announce_all("2nd half so far: %s %d - %d %s", g_team1Name, t1h2, t2h2, g_team2Name);
     }
     announce_all("========================================");
+
+    // Score observers cache the side map per half, so a half change must re-send it.
+    if (oldHalf != half) {
+        emit_match_side_map(half);
+    }
 
     // Deferred Discord notification (phase pattern, unique task id)
     copy(g_setStateByName, charsmax(g_setStateByName), name);
@@ -10667,6 +10795,10 @@ public cmd_ready(id) {
         return PLUGIN_HANDLED;
     }
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
+    if (!on_match_team(id)) {
+        client_print(id, print_chat, "[KTP] Join Allies or Axis before you .ready.");
+        return PLUGIN_HANDLED;
+    }
     if (g_ready[id]) {
         // After a hold, a fixed or departed blocked player leaves nobody else able to start it.
         if (!g_cvarGoliveHeld) {
@@ -11364,6 +11496,9 @@ public task_deferred_discord_fwd() {
     if (!g_matchId[0]) {
         log_ktp("event=MATCH_START_REFUSED reason='empty_match_id' path=deferred_fwd map=%s",
                 g_currentMap);
+        // Go-live already set the match live, and a live match refuses every start
+        // command, so the advice below is only true after a full reset.
+        execute_force_reset(0, "auto (no match id)", "NA", "NA");
         announce_all("Match start aborted: no match id was assigned. Nothing was recorded — please re-run the start command.");
         return;
     }
