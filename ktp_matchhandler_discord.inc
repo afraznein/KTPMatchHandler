@@ -88,7 +88,7 @@ stock send_discord_message(const message[]) {
     new CURL:curl = curl_easy_init();
     if (curl) {
         curl_easy_setopt(curl, CURLOPT_URL, g_discordRelayUrl);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+        ktp_curl_tls(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_curlHeaders);
         curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_discordPayload);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
@@ -154,7 +154,7 @@ stock send_discord_simple_embed_to(const channelId[], const title[], const descr
     new CURL:curl = curl_easy_init();
     if (curl) {
         curl_easy_setopt(curl, CURLOPT_URL, g_discordRelayUrl);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+        ktp_curl_tls(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_curlHeaders);
         curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_simpleEmbedPayload);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
@@ -210,7 +210,7 @@ stock send_discord_embed_raw(const payload[]) {
     new CURL:curl = curl_easy_init();
     if (curl) {
         curl_easy_setopt(curl, CURLOPT_URL, g_discordRelayUrl);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+        ktp_curl_tls(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_curlHeaders);
         curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, payload);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
@@ -742,7 +742,7 @@ stock send_match_embed_create(const status[], team1Side) {
     new CURL:curl = curl_easy_init();
     if (curl) {
         curl_easy_setopt(curl, CURLOPT_URL, g_discordRelayUrl);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+        ktp_curl_tls(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_curlHeaders);
         curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_rosterEmbedPayload);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
@@ -837,7 +837,7 @@ stock send_match_embed_update(const status[]) {
     new CURL:curl = curl_easy_init();
     if (curl) {
         curl_easy_setopt(curl, CURLOPT_URL, editUrl);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0);
+        ktp_curl_tls(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, g_curlHeaders);
         curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_rosterEmbedPayload);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
