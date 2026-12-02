@@ -53,7 +53,7 @@ A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-power
 - **Disconnect Protection**: Auto-pause with 30-second cancellable countdown
 
 ### Logging & Notifications
-- **Triple Logging**: AMX log + KTP match log + Discord webhooks
+- **Logging**: AMX log (structured `[KTP] event=` lines) + Discord webhooks
 - **Discord Integration**: Real-time notifications with emoji-rich formatting
 - **Per-Match-Type Channels**: Route competitive, scrim, and 12-man matches to different Discord channels
 - **Player Roster Logging**: Complete team lineups logged at match start (competitive only)
@@ -117,7 +117,7 @@ A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-power
    - `addons/ktpamx/plugins/KTPMatchHandler.amxx`
 
    KTPAMXX only. This plugin includes `ktp_discord` and `ktp_version_reporter`
-   and makes ~58 `dodx_*` / `rh_*` calls that stock AMX Mod X does not provide —
+   and makes `dodx_*` / `rh_*` calls that stock AMX Mod X does not provide —
    it will not load there.
 
 3. **Add to** `plugins.ini`:
@@ -252,8 +252,6 @@ mid-pause. With it at 0, pause behavior is exactly the pre-0.10.148 behavior.
 
   Elapsed: 2:34  |  Remaining: 2:26
   Extensions: 1/2
-
-  Pauses Left: A:1 X:0
 
   .resume  |  .go  |  .ext
 ```
@@ -397,13 +395,11 @@ The plugin uses **ReAPI's `rh_set_server_pause()` native** instead of the engine
 
 **How it works:**
 ```pawn
-// ReAPI pause (recommended - KTP-ReHLDS + ReAPI)
 rh_set_server_pause(true);   // Pause
 rh_set_server_pause(false);  // Unpause
-
-// Fallback (base HLDS/ReHLDS without ReAPI)
-server_cmd("pause");         // Requires pausable 1
 ```
+
+There is no `server_cmd("pause")` fallback: without ReAPI the plugin does not load.
 
 **What gets frozen when paused:**
 - ✅ Physics (`SV_Physics()` - entities don't move)
@@ -546,7 +542,7 @@ Same for `_scrim` and `_draft`/`.draftOT`. Only `discord_channel_id_default`
 - ❌ Pause cancelled
 - 🎮 Match start/end events
 
-**Setup Guide:** See [`documents/discord_guide.md`](documents/discord_guide.md) for complete Discord relay setup.
+**Setup:** the template is [`documents/discord.ini.example`](documents/discord.ini.example); the relay itself is [KTPDiscordRelay](https://github.com/afraznein/KTPDiscordRelay).
 
 ### All CVARs
 
@@ -599,38 +595,27 @@ ktp_cfg_basepath "configs/"           // Base path for map configs (relative to 
 ### 1. AMX Log
 **Location:** `<logsdir>/L[MMDD].log` (i.e. `addons/ktpamx/logs/`)
 
-Standard Half-Life log format with timestamps:
+There is no separate match log file (`ktp_match_logfile` was removed). Plain
+`KTP:` lines and structured `[KTP] event=` lines both go to the AMX log:
 ```
-L 11/17/2025 - 18:30:45: KTP: Game PAUSED by PlayerName (tactical_pause)
-L 11/17/2025 - 18:33:15: KTP: Pause warning - 30 seconds remaining
-L 11/17/2025 - 18:35:45: KTP: Game LIVE - Unpaused by PlayerName
-```
-
-### 2. KTP Match Log
-**Location:** Configurable (default: `ktp_match.log`)
-
-Structured event-based log with key=value pairs:
-```
-[2025-11-17 18:30:45] event=PAUSE_EXECUTED initiator='PlayerName' reason='tactical_pause' duration=300
-[2025-11-17 18:32:15] event=PAUSE_EXTENDED player='PlayerName' extension=1/2 seconds=120
-[2025-11-17 18:35:45] event=UNPAUSE_TOGGLE source=reapi reason='countdown'
-[2025-11-17 18:40:00] event=MATCH_START map=dod_avalanche allies_ready=6 axis_ready=6
+KTP: Game PAUSED by PlayerName (tech_pause) - Duration: 300 seconds
+[KTP] event=PAUSE_EXECUTED initiator='PlayerName' reason='tech_pause' duration=300
+[KTP] event=UNPAUSE_TOGGLE reason='countdown'
+[KTP] event=MATCH_START map=dod_avalanche allies_ready=6 axis_ready=6 ...
 ```
 
-**Event types logged:**
+**Some event types logged** (grep the source for `event=` for the full set):
 - `PLUGIN_ENABLED` - Plugin initialization
 - `MAPS_LOAD` - Map configuration loaded
-- `DISCORD_CONFIG_LOAD` - Discord integration loaded
-- `PAUSE_ATTEMPT` - Pause requested
-- `PAUSE_TOGGLE` - Pause state changed (source=reapi or source=engine_cmd)
-- `PAUSE_EXECUTED` - Pause started
-- `PAUSE_EXTENDED` - Pause extended
+- `PAUSE_EXECUTED` / `PAUSE_EXTENDED` / `PAUSE_TIMEOUT` / `PAUSE_REFUSED`
 - `UNPAUSE_ATTEMPT` - Unpause requested
 - `UNPAUSE_TOGGLE` - Unpause executed
 - `MAPCFG` - Map config executed
-- `DISCORD_ERROR` - Discord notification failed
+- `MATCH_START` / `MATCH_START_REFUSED` / `MATCH_START_FAILED`
 
-### 3. Discord Webhooks (Optional)
+These lines stay in `addons/ktpamx/logs`; HLStatsX does not ingest them.
+
+### 2. Discord Webhooks (Optional)
 **Requirements:** cURL module + Discord relay service
 
 Rich notifications with:
@@ -639,7 +624,7 @@ Rich notifications with:
 - ⏱️ Real-time event updates
 - 📊 Player/team information
 
-**See [`documents/discord_guide.md`](documents/discord_guide.md) for setup instructions.**
+See **Discord Configuration** above for setup.
 
 ---
 
@@ -658,9 +643,7 @@ bool:rh_is_server_paused();  // Check state
 **HUD Updates During Pause:**
 ```pawn
 // KTP-ReAPI custom hook (exposes KTP-ReHLDS pause HUD updates)
-#if defined _reapi_included && defined RH_SV_UpdatePausedHUD
 RegisterHookChain(RH_SV_UpdatePausedHUD, "OnPausedHUDUpdate", .post = false);
-#endif
 
 public OnPausedHUDUpdate() {
     // Called every frame while paused by KTP-ReHLDS
@@ -765,383 +748,16 @@ static bool:warned_10sec = false;
 - ❌ Chat frozen during pause (server messages and player chat)
 - ⚠️ Timer checks require player commands
 
-### Basic: Base AMX ModX
+### Unsupported: stock AMX Mod X
 
-**Fallback mode:**
-- ⚠️ Uses `server_cmd("pause")` fallback
-- ⚠️ Requires `pausable 1`
-- ⚠️ HUD frozen during pause
-- ⚠️ Chat frozen during pause
-- ⚠️ Timer checks require player commands
-- ✅ Discord notifications still work
-- ✅ Pause tracking works
+The plugin will not load: it needs KTPAMXX's DODX natives and includes, and it
+calls `rh_set_server_pause()` with no `server_cmd("pause")` fallback.
 
 ---
 
 ## Changelog
 
-### v0.10.67 (2026-02-02) - HLStatsX Stats Accuracy & Changelevel Diagnostics
-
-**Fixed:**
-- 🔧 **HLStatsX stats timing** - Reduced KTP_MATCH_START delay from 100ms to 10ms
-  - Original delay caused 1-2 kills at match start to be missed by HLStatsX
-- 🔧 **Abandoned match stats loss** - Added `dodx_flush_all_stats()` before KTP_MATCH_END
-  - Previously abandoned matches didn't flush pending stats
-
-**Added:**
-- ✅ **Enhanced changelevel debug logging** - Diagnostics for map transition issues
-  - `CHANGELEVEL_HOOK_FIRED` and `CHANGELEVEL_PASSTHROUGH` logs for troubleshooting
-
----
-
-### v0.10.66 (2026-01-27) - HLStatsX First Half Stats Fix
-
-**Fixed:**
-- 🔧 **HLStatsX first half stats not recording** - KTP_MATCH_START log now uses delayed task
-  - `log_message()` UDP send fails when called immediately after `dodx_flush_all_stats()`
-  - Added 0.1s delay via `set_task()` to allow engine to stabilize before sending
-
----
-
-### v0.10.59 (2026-01-13) - Hostname Timing Fix & Simplified Match IDs
-
-**Fixed:**
-- 🔧 **Hostname in demo filenames** - Was showing "Half_Life" due to early caching; now re-fetches at match start
-- 🔧 **Match ID format** - Simplified to `{timestamp}-{shortHostname}` (e.g., `1768174986-ATL2`)
-
-**Added:**
-- ✅ **Short hostname codes** - ATL, DAL, etc. for cleaner demo filenames
-
----
-
-### v0.10.55 (2026-01-13) - Cancel Command Expansion
-
-**Added:**
-- ✅ **`.cancel` during 2nd half pending** - Immediate cancel without confirmation
-- ✅ **Discord embed uniformity** - All cancel/reset notifications use rich embeds
-
-**Changed:**
-- 🔧 **`.cancel` during live match** - Now suggests `.forcereset` for abandoned servers
-
----
-
-### v0.10.53 (2026-01-12) - Auto-DC Tuning
-
-**Changed:**
-- 🔧 **Auto-DC countdown** - Increased from 10 to 30 seconds
-- 🔧 **Auto-DC scope** - Only triggers for competitive modes (`.ktp`, `.ktpOT`, `.draft`, `.draftOT`)
-- 🔧 **`.draftOT` password** - No longer requires password (only `.ktp` and `.ktpOT` require it)
-
----
-
-### v0.10.47 (2026-01-10) - Force Reset Admin Command
-
-**Added:**
-- ✅ **`.forcereset` command** - Admins can recover abandoned servers
-- ✅ **Requires ADMIN_RCON flag** - And confirmation step (type twice within 10s)
-- ✅ **Clears ALL state** - Live, pending, prestart, pause, scores, rosters, localinfo
-
----
-
-### v0.10.43 (2026-01-10) - Explicit Overtime Commands
-
-**Added:**
-- ✅ **`.ktpOT` and `.draftOT` commands** - Manually start overtime rounds
-- ✅ **MATCH_TYPE_KTP_OT and MATCH_TYPE_DRAFT_OT** - New match types for explicit OT
-
-**Changed:**
-- 🔧 **No automatic OT** - Match flow simplified to h1 → h2 → done; captains control OT initiation
-
----
-
-### v0.10.38 (2026-01-07) - 1.3 Community 12man Support
-
-**Added:**
-- ✅ **1.3 Community Discord 12man** - Queue ID input system for Discord integration
-- ✅ **Queue ID confirmation** - Double-entry to prevent typos
-- ✅ **Match ID format** - `1.3-{queueId}-{map}-{hostname}` for 1.3 Community matches
-- ✅ **Queue ID cancel** - Type "cancel" or "abort" during entry to restart
-
----
-
-### v0.10.36 (2026-01-06) - Discord 12man/Draft Channels
-
-**Added:**
-- ✅ **Discord channel for 12man** - `discord_channel_id_12man` config key
-- ✅ **Discord channel for draft** - `discord_channel_id_draft` config key
-
----
-
-### v0.10.35 (2026-01-06) - Tactical Pauses Disabled
-
-**Changed:**
-- 🔧 **Tactical pauses disabled** - Only `.tech` allowed; `.pause`/`.tac` rejected
-- 🔧 **Pause extensions** - Disabled by default (`ktp_pause_max_extensions = 0`)
-
----
-
-### v0.10.30 (January 2026) - Bug Fixes & Help Command
-
-**Added:**
-- ✅ **`.commands` / `.cmds`** - New help command that prints all available commands to console
-
-**Fixed:**
-- 🔧 **Intermission freeze** - No longer freezes at end of 2nd half/OT
-- 🔧 **OT trigger** - Match now stays on same map for overtime instead of going to next in rotation
-- 🔧 **2nd half pending HUD** - Now shows "=== 2ND HALF - Type .ready ===" with scores
-- 🔧 **HLTV reminders** - Added at pre-start, pending, 2nd half, and OT continuation
-
-**Removed:**
-- ❌ Debug commands (`.sbtest`, `.teamtest`)
-
----
-
-### v0.10.4 (2025-12-24) - External Plugin Forwards
-
-**Added:**
-- ✅ **ktp_match_start forward** - External plugins can hook match start events (used by KTPHLTVRecorder)
-- ✅ **ktp_match_end forward** - External plugins can hook match end events
-- ✅ **HLTV Recording integration** - KTPHLTVRecorder hooks these forwards for automatic demo recording
-
-**Technical:**
-- Forwards fire on 1st half start and match completion (regulation or OT)
-
----
-
-### v0.10.0 (2025-12-23) - Overtime System
-
-**Added:**
-- ✅ **Automatic Overtime** - Triggers when regulation ends in a tie
-- ✅ **5-minute OT rounds** - Each round is 5 minutes, first team ahead at round end wins
-- ✅ **Side swaps** - Teams swap sides between OT rounds
-- ✅ **Break system** - Optional 10-minute break before OT with `.otbreak` / `.skip` commands
-- ✅ **Break extensions** - `.ext` adds 5 minutes (2x per team during break)
-- ✅ **OT state persistence** - OT round, scores, tech budgets survive map changes via localinfo
-
-**Technical:**
-- New localinfo keys: `_ktp_reg` (regulation totals), `_ktp_ots` (OT scores), `_ktp_otst` (OT state)
-- Mode-based context detection: `h2`, `ot1`, `ot2`, etc.
-
----
-
-### v0.7.1 (2025-12-18) - Match Context Persistence & Per-Match Pause Limits
-
-**Added:**
-- ✅ **Match context persistence** - Match ID, pause counts, and tech budget survive map changes via localinfo
-- ✅ **Per-match pause limits** - Tactical pauses and tech budget now persist across halves (teams can't reset by going to 2nd half)
-- ✅ **2nd half announcements** - Shows match ID and pause usage status when continuing a match
-
-**Fixed:**
-- 🔧 **Match ID restoration** - Match ID now properly restored when 2nd half starts
-- 🔧 **Pause count persistence** - Pause counts carry over from 1st to 2nd half
-- 🔧 **Tech budget persistence** - Remaining tech budget carries over to 2nd half
-
-**Technical:**
-- Uses localinfo keys: `_ktp_match_id`, `_ktp_half_pending`, `_ktp_pause_allies/axis`, `_ktp_tech_allies/axis`
-- Context saved in `handle_map_change()`, restored in `plugin_cfg()`
-
-### v0.7.0 (2025-12-17) - HLStatsX Stats Integration
-
-**Added:**
-- ✅ **HLStatsX integration** - Clean separation of warmup vs match stats
-- ✅ **DODX natives** - `dodx_flush_all_stats()`, `dodx_reset_all_stats()`, `dodx_set_match_id()`
-- ✅ **KTP_MATCH_START** - Log marker for HLStatsX daemon parsing
-- ✅ **KTP_MATCH_END** - Log marker for HLStatsX daemon parsing
-- ✅ **Match ID in stats** - `(matchid "xxx")` property in weaponstats log lines
-
-**Improved:**
-- 🎯 **Automatic stats flushing** - Stats flushed at half/match end with appropriate matchid
-- 🎯 **Warmup separation** - Warmup stats logged without matchid before match starts
-
-**Requires:**
-- DODX module with HLStatsX natives (KTPAMXX)
-- HLStatsX daemon with KTP event handlers (KTPHLStatsX)
-
-### v0.6.0 (2025-12-16) - Match ID System & Ready Enhancements
-
-**Added:**
-- ✅ **Unique match ID system** - Format: `KTP-{timestamp}-{mapname}`
-- ✅ **Match ID persistence** - Same ID for both halves (MySQL/stats correlation)
-- ✅ **Match ID in Discord** - Displayed in code block notifications
-- ✅ **`/whoneedsready` command** - Shows unready players with Steam IDs
-- ✅ **`/unready` alias** - Alias for `/whoneedsready`
-- ✅ **Steam IDs in announcements** - READY/NOTREADY messages include Steam IDs
-- ✅ **Periodic unready reminders** - Every 30 seconds during ready phase
-
-**Improved:**
-- 🎯 **Half tracking** - Logs match_id in HALF_START and HALF_END events
-- 🎯 **Streamlined flow** - Match goes LIVE immediately when all ready (no pause)
-
-**Removed:**
-- ❌ Automatic pause during ready phase
-- ❌ Unpause countdown at match start
-
-### v0.5.2 (2025-12-03) - KTP AMX Compatibility
-
-**Fixed:**
-- 🔧 **Dynamic config paths** - Use `get_configsdir()` for automatic path resolution
-- 🔧 **Removed hardcoded paths** - No more `addons/amxmodx` assumptions
-- 🔧 **ReAPI message** - Changed from WARNING to informational note (ReAPI is optional)
-
-**Improved:**
-- 🎯 **Cross-platform support** - Works with both AMX Mod X and KTP AMX without modification
-- 🎯 **Better user feedback** - Clearer messaging when optional features are unavailable
-
-### v0.5.1 (2025-12-02) - Critical Bug Fixes
-
-**Fixed:**
-- 🔧 **[CRITICAL]** cURL header memory leak causing accumulation on every Discord message
-- 🔧 **[CRITICAL]** Tech pause budget integer underflow from system clock adjustments
-- 🔧 **[HIGH]** Buffer overflow in player roster concatenation with 12+ players per team
-- 🔧 **[HIGH]** Inconsistent team ID validation before g_techBudget array access
-- 🔧 **[MEDIUM]** Various state cleanup and validation improvements
-
-### v0.5.0 (2025-11-24) - Major Feature Update
-
-**Added:**
-- ✅ **Match type system** - COMPETITIVE, SCRIM, 12MAN modes with distinct behaviors
-- ✅ **Per-match-type configs** - Auto-load `mapname_12man.cfg` or `mapname_scrim.cfg` with fallback
-- ✅ **Per-match-type Discord channels** - Route to different channels based on match type
-- ✅ **Half tracking system** - Automatic 1st/2nd half detection and logging
-- ✅ **Automatic map rotation** - Sets next map to current map for 2nd half
-- ✅ **Half number in messages** - Discord shows "(1st half)" or "(2nd half)"
-- ✅ **Player roster logging** - Full team lineups logged to Discord at match start (competitive only)
-- ✅ **Dot command aliases** - All commands now work with `.` prefix (`.pause`, `.ready`, etc.)
-- ✅ **`/draft` command** - Alias for `/start` and `/ktp`
-
-**Changed:**
-- 🔄 **`/startmatch` → `/ktp`** - Main match start command renamed (kept `/start`)
-- 🔄 **`/start12man` → `/12man`** - Shorter command name with `.12man` alias
-- 🔄 **`/startscrim` → `/scrim`** - Shorter command name with `.scrim` alias
-- 🔄 **Removed `/ready` aliases** - Removed 'ready' and 'ktp' word aliases (conflict resolution)
-
-**Improved:**
-- 🎯 **Discord routing** - Match-type-specific channels with graceful fallback
-- 🎯 **Config selection** - Tries match-type-specific configs first, falls back to standard
-- 🎯 **Player accountability** - Full roster with SteamIDs and IPs logged for competitive matches
-
-### v0.4.6 (2025-11-22) - Match Start Flow Fix
-
-**Fixed:**
-- 🐛 Match start entering uncontrollable tactical pause instead of LIVE countdown
-- 🐛 Team confirmation triggering pre-pause countdown (wrong flow)
-- 🐛 Countdown task not running during pause (tasks don't execute when paused)
-
-**Changed:**
-- 🔄 Countdown handling moved to `OnPausedHUDUpdate()` hook (runs during pause)
-- 🔄 Confirmation now directly executes pause (no countdown)
-- 🔄 Ready completion stays paused, starts countdown for smooth transition
-
-### v0.4.5 (2025-11-22) - Critical Bug Fixes and Scrim Mode
-
-**Added:**
-- ✅ `/startscrim` and `/start12man` commands (skip Discord notifications)
-- ✅ `g_disableDiscord` flag to control Discord webhook calls
-
-**Fixed:**
-- 🐛 Missing task cleanup before pre-pause countdown (race condition)
-- 🐛 Missing pre-pause task cleanup in `plugin_end()` (memory leak)
-- 🐛 Tech budgets not reset on match cancel (state carry-over)
-- 🐛 Pre-pause state not cleared on match cancel
-- 🐛 Double timestamp assignment race condition in pause flow
-- 🐛 Disconnect state not cleared after unpause
-- 🐛 Missing countdown task cleanup before `set_task()` (duplicate tasks)
-- 🐛 Multiple simultaneous disconnects overwriting first disconnect info
-
-**Optimized:**
-- 📈 Removed duplicate config loading in `plugin_init()` (~25ms faster startup)
-
-### v0.4.4 (2025-11-21) - Performance Optimizations
-
-**Optimized:**
-- 📈 Eliminated 8 redundant `get_mapname()` calls (use cached `g_currentMap`)
-- 📈 Cached `g_pauseDurationSec` and `g_preMatchPauseSeconds` CVARs
-- 📈 Index-based `formatex` in `cmd_status()` (30-40% faster string building)
-- 📈 Switch statement in `get_ready_counts()` for cleaner team ID handling
-- 📈 15-20% reduction in string operations during logging
-- 📈 5-10% faster pause initialization with cached CVARs
-
-### v0.4.3 (2025-11-20) - Discord Notification Filtering
-
-**Added:**
-- ✅ `send_discord_with_hostname()` helper function
-- ✅ Hostname prefix to all Discord notifications
-
-**Changed:**
-- 🔄 Disabled non-essential Discord notifications
-- 🔄 Only 3 essential notifications kept: Match start, Player pause, Disconnect auto-pause
-
-### v0.4.2 (2025-11-20) - cURL Discord Integration Fix
-
-**Fixed:**
-- 🐛 Discord notifications not working (curl.inc was disabled)
-- 🐛 Compilation errors with backslash character constants
-- 🐛 JSON string escaping in formatex
-- 🐛 Invalid cURL header constant
-
-**Requires:**
-- `curl_amxx.dll` module enabled in `modules.ini`
-- `discord.ini` with relay URL, channel ID, and auth secret
-
-### v0.4.1 (2025-11-17) - Pausable Cvar Removal
-
-**Removed:**
-- ❌ All pausable cvar manipulation code (no longer needed with ReAPI)
-- ❌ `ktp_force_pausable` cvar
-- ❌ `g_pcvarPausable` and `g_cvarForcePausable` variables
-
-**Improved:**
-- 🎯 Cleaner code (~33 lines removed)
-- 🎯 Simpler client messages ("Game paused" vs "Pause enforced")
-
-### v0.4.0 (2025-11-17) - ReAPI Pause + Major Overhaul
-
-**Added:**
-- ✅ **ReAPI pause natives** - `rh_set_server_pause()` for direct control
-- ✅ **Works with `pausable 0`** - Block engine pause, use KTP system only
-- ✅ **Unified countdown system** - ALL pause entry points use countdown
-- ✅ **Pre-pause countdown** - 5-second warning before pause
-- ✅ **Pause extensions** - `.ext` adds 2 minutes (max 2×)
-- ✅ **Real-time HUD updates** - MM:SS timer via ReAPI hook
-- ✅ **Auto-warnings** - 30-second and 10-second alerts
-- ✅ **Auto-unpause** - When timer expires
-- ✅ **Disconnect auto-pause** - 10-second cancellable countdown
-- ✅ **Discord relay integration** - Relay service for webhooks
-- ✅ **New map INI format** - Section-based configuration
-- ✅ **Comprehensive logging** - AMX + KTP log + Discord
-
-**Changed:**
-- 🔄 **Pause implementation** - ReAPI natives replace `server_cmd("pause")`
-- 🔄 **Main method** - Now `async Task Main` for ReAPI support
-- 🔄 **Command registration** - Removed `pause` command (no conflicts)
-- 🔄 **Platform degradation** - Graceful fallback for non-ReAPI servers
-
-**Fixed:**
-- 🐛 **`Cmd_AddMallocCommand` error** - No more pause command conflicts
-- 🐛 **HUD during pause** - Real-time updates using `get_systime()`
-- 🐛 **Server messages during pause** - rcon say and events work with KTP-ReHLDS
-- 🐛 **Ready system bugs** - Undefined variable warnings
-- 🐛 **Unsafe task removal** - All `remove_task()` calls now safe
-
-**Performance:**
-- 📈 **CVAR caching** - Reduced ~180 lookups/sec during pause
-- 📈 **Static variables** - Prevent duplicate warnings
-- 📈 **Optimized HUD** - Only updates when needed
-
-**Documentation:**
-- 📚 `deployment/REAPI_PAUSE_IMPLEMENTATION.md` - ReAPI pause technical guide
-- 📚 `deployment/SERVER_TROUBLESHOOTING.md` - Debugging guide
-
-### v0.3.3 - Previous Stable
-
-- Two-team unpause confirmation
-- Per-team tactical pause limits
-- Technical pause budget system
-- Disconnect detection
-- Pre-start confirmation
-- Discord webhook integration (direct)
-
-**[Full Changelog](CHANGELOG.md)**
+See [CHANGELOG.md](CHANGELOG.md) for the full version history.
 
 ---
 
@@ -1169,7 +785,7 @@ Contributions welcome! Please:
 
 ## License
 
-MIT License - See [LICENSE](LICENSE) file for details
+GPL-3.0 - See [LICENSE](LICENSE) file for details
 
 ---
 
@@ -1191,8 +807,9 @@ MIT License - See [LICENSE](LICENSE) file for details
 
 ## Documentation
 
-- **[deployment/REAPI_PAUSE_IMPLEMENTATION.md](deployment/REAPI_PAUSE_IMPLEMENTATION.md)** - Complete guide to ReAPI pause system
-- **[deployment/SERVER_TROUBLESHOOTING.md](deployment/SERVER_TROUBLESHOOTING.md)** - Server setup and debugging
+- **[documents/HLSTATSX_INTEGRATION.md](documents/HLSTATSX_INTEGRATION.md)** - HLStatsX match-stats integration design
+- **[documents/IMPLEMENTATION_HISTORY.md](documents/IMPLEMENTATION_HISTORY.md)** - Implementation history, v0.6 to v0.9 (frozen)
+- **[documents/WallPenetrationDebugSummary.md](documents/WallPenetrationDebugSummary.md)** - Why the stack runs without Metamod
 - **[CHANGELOG.md](CHANGELOG.md)** - Full version history
 
 ---
@@ -1232,9 +849,9 @@ For support and questions, please open an issue on GitHub.
 ## Status
 
 - **Current Version**: v0.10.192
-- **Status**: Production (fleet-wide on KTP-ReHLDS extension mode; score persistence in live verification)
-- **Tested On**: KTP-ReHLDS + KTP-ReAPI + KTPAMXX 2.7.x (extension mode, no Metamod)
-- **Last Updated**: August 2026
+- **Status**: Production on KTP-ReHLDS extension mode. The version above is this tree's; which
+  build the fleet runs is recorded by md5 outside this repo, not here
+- **Runs On**: KTP-ReHLDS + KTP-ReAPI + KTPAMXX (extension mode, no Metamod)
 - **Platforms**: Day of Defeat 1.3
 
 ---
