@@ -10,6 +10,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.193] - 2026-12-03
+
+Carries the 0.10.192 TLS change, so it needs the same curl module (1.4.0-ktp).
+
+### Fixed
+
+- **A 2nd-half or OT ready-up that outlasts `mp_timelimit` keeps the match.** The
+  changelevel hook now redirects the map change to the match map and leaves the match
+  pending, as the live first-half exit already does; the restore brings the ready-up
+  back with a fresh clock and the first-half (or regulation and OT) scores intact.
+  Players have to `.ready` again. It used to cancel the ready-up and let the map rotate,
+  and the next map load closed the match as `abandoned_pending` (or `abandoned_ot`),
+  losing the halves already played. Logs `PFN_CHANGELEVEL_RELOAD_PENDING`. A
+  first-half ready-up still cancels as before.
+- **A regulation half cut off by a map change closes as aborted.** It fires
+  `ktp_match_aborted` with reason `abandoned_regulation` instead of `ktp_match_end`
+  with the first-half score, the same rule as an abandoned OT. The Discord status
+  reads "MATCH ABANDONED in the 1st half" or "2nd half" with the score so far (the
+  2nd-half running totals from `_ktp_h2` when they exist), and the HLStatsX status is
+  `abandoned_1st_half` or `abandoned_2nd_half`. An abandoned first half was
+  mislabelled "MATCH ENDED (2nd half)".
+
+### Removed
+
+- The two `amx_nextmap` calls (at halftime and at second-half go-live) and the
+  `server_exec()` after the first. `amx_nextmap` is a cvar of `nextmap.amxx`, which
+  the fleet does not load, so they only printed an unknown-command line.
+
+### Tests
+
+- `tests/config_parse/test_pending_timelimit_reload.py`: the changelevel hook run
+  through `_pawn_sim` for a first-half, second-half and OT ready-up, plus the abandoned
+  regulation exit in both halves.
+
+---
+
 ## [0.10.192] - 2026-12-02
 
 ⚠️ **Needs KTPAmxxCurl 1.3.18-ktp or later on every instance it runs on** (1.4.0-ktp is

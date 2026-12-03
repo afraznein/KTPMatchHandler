@@ -44,6 +44,7 @@ def test_fired_from_exactly_the_ruled_exits() -> None:
     calls = [c for c in calls if "const matchId[]" not in c]
     assert calls == [
         'fire_match_aborted(g_matchId, savedMatchMap, "abandoned_pending");',
+        'fire_match_aborted(g_matchId, savedMap, "abandoned_regulation");',
         'fire_match_aborted(g_matchId, savedMap, "abandoned_ot");',
         'fire_match_aborted(savedMatchId, g_currentMap, "secondhalf_cancel");',
         'fire_match_aborted(g_matchId, g_currentMap, "forcereset");',
@@ -185,10 +186,9 @@ def test_an_abandoned_ot_closes_as_aborted_not_as_a_result() -> None:
     fire = 'fire_match_aborted(g_matchId, savedMap, "abandoned_ot");'
     assert block.index(teardown) < block.index(fire)
     assert "g_fwdMatchEnd" not in block
-    # CONTROL: the 2nd-half abandon beside it still reports a result.
-    second_half = _between("// 2nd half was abandoned - we don't know exact 2nd half scores",
-                           "// OT was abandoned - restore regulation scores")
-    assert "ExecuteForward(g_fwdMatchEnd" in second_half
+    # CONTROL: a completed second half found on the next map load still reports a result.
+    completed = _between("stock finalize_completed_second_half() {", "stock clear_localinfo_match_context() {")
+    assert "ExecuteForward(g_fwdMatchEnd" in completed
 
 
 def test_an_abandoned_ot_reports_regulation_plus_completed_rounds() -> None:
