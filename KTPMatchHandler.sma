@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.192"
+#define PLUGIN_VERSION "0.10.193"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -955,8 +955,10 @@ public OnPfnChangeLevel(const map[], const landmark[]) {
 
     // === PRESTART or PENDING: cancel the match, ALLOW the changelevel ===
     // Nothing is blocked here — this branch returns HC_CONTINUE. A timelimit that
-    // expires during ready-up cancels the pending match and lets the map change
-    // through; blocking it would strand the game DLL in g_fGameOver.
+    // expires during a first-half ready-up cancels the pending match and lets the
+    // map change through; blocking it would strand the game DLL in g_fGameOver.
+    // A 2nd-half or OT ready-up is redirected to its own map instead, as the live
+    // first-half exit is: the restore brings that ready-up back with a fresh clock.
     // Admin .changemap goes through Host_Changelevel_f, not here.
     //
     // IMPORTANT: If already processed (g_pfnChangeLevelProcessed), we already cancelled
@@ -967,9 +969,22 @@ public OnPfnChangeLevel(const map[], const landmark[]) {
         if (g_pfnChangeLevelProcessed) {
             return HC_CONTINUE;
         }
-        // First call: timelimit expired during ready-up. Cancel the pending match
-        // and allow the changelevel to proceed normally.
         g_pfnChangeLevelProcessed = true;
+
+        // g_secondHalfPending also marks an OT ready-up. The played halves are a
+        // result worth keeping, and cancelling here lost them at the next map load.
+        if (g_secondHalfPending && g_matchMap[0]) {
+            log_amx("[KTP] WARNING: Timelimit expired during %s ready-up — reloading %s, match stays pending",
+                    g_inOvertime ? "OT" : "2nd half", g_matchMap);
+            log_ktp("event=PFN_CHANGELEVEL_RELOAD_PENDING original=%s target=%s inOT=%d otRound=%d",
+                    map, g_matchMap, g_inOvertime, g_otRound);
+            client_print(0, print_chat, "[KTP] Timelimit expired. Reloading %s - the match is still on, type .ready again.", g_matchMap);
+            arrayset(g_ready, 0, sizeof g_ready);
+            SetHookChainArg(1, ATYPE_STRING, g_matchMap);
+            return HC_CONTINUE;
+        }
+
+        // First-half ready-up: cancel the pending match and let the map change.
         log_amx("[KTP] WARNING: Timelimit expired during %s — cancelling and allowing map change to %s",
                 g_preStartPending ? "prestart" : "ready-up", map);
         log_ktp("event=PFN_CHANGELEVEL_CANCEL_PENDING map=%s prestart=%d pending=%d",
@@ -1439,10 +1454,6 @@ stock ktp_reset_test_native_state(const reason[]) {
 stock handle_first_half_end() {
     g_secondHalfPending = true;
     g_roundLive = false;  // Round is frozen at half end
-
-    // Set the next map in rotation to be the current map (for 2nd half)
-    server_cmd("amx_nextmap %s", g_matchMap);
-    server_exec();
 
     // Flush 1st half stats WITH matchid (same matchid continues to 2nd half)
     #if defined HAS_DODX
@@ -7186,32 +7197,44 @@ stock finalize_abandoned_match(const mode[], const savedMap[]) {
     new bool:isOvertime = bool:(mode[0] == 'o' && mode[1] == 't');
 
     if (isSecondHalf) {
-        // 2nd half was abandoned - we don't know exact 2nd half scores
-        // Log with 1st half data + abandoned status
-        log_ktp("event=MATCH_ABANDONED_DETECTED match_id=%s mode=%s map=%s half1=%d-%d team1=%s team2=%s",
-                g_matchId, mode, savedMap, firstHalf1, firstHalf2, team1Name, team2Name);
+        // Mode "h2" is a live regulation match in either half. _ktp_h2 is written
+        // only once the 2nd half's score moves, so the in-memory half settles the rest.
+        new h2Buf[16];
+        new h2Allies = 0, h2Axis = 0;
+        get_localinfo(LOCALINFO_H2_SCORES, h2Buf, charsmax(h2Buf));
+        parse_scores(h2Buf, h2Allies, h2Axis);
+        new cutHalf = (h2Buf[0] != EOS || g_currentHalf == 2) ? 2 : 1;
 
-        // Close both sinks (partial data — 1st half scores are the best available).
-        ktp_match_teardown_notify(g_matchId, savedMap, "abandoned_2nd_half", "status", "abandoned_2nd_half");
+        // Score so far. The 2nd-half DODX totals already include the restored
+        // 1st half, with team 1 on Axis.
+        new soFar1 = firstHalf1, soFar2 = firstHalf2;
+        if (h2Buf[0] != EOS) {
+            soFar1 = h2Axis;
+            soFar2 = h2Allies;
+        }
 
-        // Update Discord embed if we have the message ID
+        log_ktp("event=MATCH_ABANDONED_DETECTED match_id=%s mode=%s map=%s half=%d half1=%d-%d score_so_far=%d-%d team1=%s team2=%s",
+                g_matchId, mode, savedMap, cutHalf, firstHalf1, firstHalf2, soFar1, soFar2, team1Name, team2Name);
+
+        new halfStatus[24];
+        formatex(halfStatus, charsmax(halfStatus), "abandoned_%s_half", cutHalf == 2 ? "2nd" : "1st");
+        ktp_match_teardown_notify(g_matchId, savedMap, halfStatus, "status", halfStatus);
+
         #if defined HAS_CURL
         if (discordMsgId[0]) {
-            // Save Discord IDs temporarily for embed update
             copy(g_discordMatchMsgId, charsmax(g_discordMatchMsgId), discordMsgId);
             copy(g_discordMatchChannelId, charsmax(g_discordMatchChannelId), discordChannelId);
 
             new abandonedStatus[128];
             formatex(abandonedStatus, charsmax(abandonedStatus),
-                    "MATCH ENDED (2nd half) - 1st half: %s %d - %d %s",
-                    team1Name, firstHalf1, firstHalf2, team2Name);
+                    "MATCH ABANDONED in the %s half - Score so far: %s %d - %d %s",
+                    cutHalf == 2 ? "2nd" : "1st", team1Name, soFar1, soFar2, team2Name);
             send_match_embed_update(abandonedStatus);
         }
         #endif
 
-        // Fire ktp_match_end forward (first-half scores are best available for 2nd half abandon)
-        new ret;
-        ExecuteForward(g_fwdMatchEnd, ret, g_matchId, savedMap, _:g_matchType, firstHalf1, firstHalf2);
+        // A regulation half cut off by a map change has no result, the same rule as OT.
+        fire_match_aborted(g_matchId, savedMap, "abandoned_regulation");
     }
     else if (isOvertime) {
         // OT was abandoned - restore regulation scores
@@ -11087,11 +11110,6 @@ public cmd_ready(id) {
             g_currentHalf = 2;
             g_secondHalfPending = false;
             copy(halfText, charsmax(halfText), "2nd half");
-
-            // Set next map to current map - ensures we stay on this map if time expires
-            // This allows finalize_abandoned_match to properly detect match end and trigger OT if tied
-            // No server_exec() needed — gets flushed naturally at next engine frame
-            server_cmd("amx_nextmap %s", g_currentMap);
 
             // Announce 2nd half with team side swap and first half scores
             announce_all("=== 2nd HALF STARTING ===");
