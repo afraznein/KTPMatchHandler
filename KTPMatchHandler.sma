@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.194"
+#define PLUGIN_VERSION "0.10.195"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -583,6 +583,10 @@ new g_otTechBudget[3];              // OT tech budgets (reset once at OT start)
 // compounds from round 2 on. Zero means nothing was restored, so nothing to
 // subtract -- keep it that way if the dodx restore below does not run.
 new g_otScoreBase[3];
+// Per-SIDE first-half score the 2nd-half scoreboard carries. Set only once a restore
+// is verified (or written directly), so a restore that failed leaves it 0 and the
+// final adds the first half back instead of trusting a scoreboard that never got it.
+new g_regScoreBase[3];
 new g_otTeam1StartsAs = 0;          // Which side team1 starts on this OT round (1=Allies, 2=Axis)
 
 // ---------- Tunables (defaults; CVARs can override at runtime) ----------
@@ -882,6 +886,7 @@ new g_setStateByName[64];                   // Admin name for deferred setstate 
 new g_pendingPhaseInitiator[64];            // Initiator name for deferred enter_pending_phase
 new g_generalWatchdogMap[64];               // Map for general changelevel watchdog
 new bool:g_generalWatchdogArmed = false;    // Whether watchdog has been armed this map cycle
+new g_generalWatchdogPhase = 0;             // match_phase_bits() when it was armed
 new bool:g_pfnChangeLevelProcessed = false; // Debounce: skip all pfnChangeLevel calls after the first
 
 // ================= Utilities =================
@@ -988,6 +993,7 @@ public OnPfnChangeLevel(const map[], const landmark[]) {
             client_print(0, print_chat, "[KTP] Timelimit expired. Reloading %s - the match is still on, type .ready again.", g_matchMap);
             arrayset(g_ready, 0, sizeof g_ready);
             SetHookChainArg(1, ATYPE_STRING, g_matchMap);
+            arm_changelevel_watchdog(g_matchMap);
             return HC_CONTINUE;
         }
 
@@ -1006,6 +1012,7 @@ public OnPfnChangeLevel(const map[], const landmark[]) {
         remove_task(g_taskPrestartHudId);
         remove_task(g_taskPendingHudId);
         remove_task(g_taskUnreadyReminderId);
+        arm_changelevel_watchdog(map);
         return HC_CONTINUE;
     }
 
@@ -1020,12 +1027,7 @@ public OnPfnChangeLevel(const map[], const landmark[]) {
 
     // === NO MATCH STATE: pass through with watchdog ===
     if (!g_matchLive) {
-        if (!g_generalWatchdogArmed) {
-            g_generalWatchdogArmed = true;
-            copy(g_generalWatchdogMap, charsmax(g_generalWatchdogMap), map);
-            remove_task(g_taskGeneralWatchdogId);
-            set_task(15.0, "task_general_changelevel_watchdog", g_taskGeneralWatchdogId);
-        }
+        arm_changelevel_watchdog(map);
         return HC_CONTINUE;
     }
 
@@ -1108,9 +1110,11 @@ stock dispatch_changelevel_match_end(const map[], const bool:isPfnHook) {
                         map, g_matchMap, g_otRound);
             }
             SetHookChainArg(1, ATYPE_STRING, g_matchMap);
+            arm_changelevel_watchdog(g_matchMap);
             // Don't reset g_changeLevelHandled — recursion guard until plugin reinit.
             return HC_CONTINUE;
         }
+        arm_changelevel_watchdog(map);
         g_changeLevelHandled = false;
         return HC_CONTINUE;
     }
@@ -1130,6 +1134,9 @@ stock dispatch_changelevel_match_end(const map[], const bool:isPfnHook) {
                     map, g_matchMap);
         }
         SetHookChainArg(1, ATYPE_STRING, g_matchMap);
+        arm_changelevel_watchdog(g_matchMap);
+    } else {
+        arm_changelevel_watchdog(map);
     }
     g_changeLevelHandled = false;
     return HC_CONTINUE;
@@ -1154,13 +1161,21 @@ stock bool:process_second_half_end_changelevel() {
     // Get current scores from dodx
     update_match_scores_from_dodx();
 
-    // 2nd half score calculation (teams swapped sides, clamp to 0 for safety)
-    new team1SecondHalf = g_matchScore[2] - g_firstHalfScore[1];
-    new team2SecondHalf = g_matchScore[1] - g_firstHalfScore[2];
+    // Teams swapped sides: team 1 is on Axis, team 2 on Allies.
+    if (!g_regScoreBase[1] && !g_regScoreBase[2] && (g_firstHalfScore[1] || g_firstHalfScore[2])) {
+        log_ktp("event=REG_SCORE_BASE_UNSET match_id=%s h1=%d-%d allies=%d axis=%d",
+                g_matchId, g_firstHalfScore[1], g_firstHalfScore[2], g_matchScore[1], g_matchScore[2]);
+    }
+    new team1SecondHalf = g_matchScore[2] - g_regScoreBase[2];
+    new team2SecondHalf = g_matchScore[1] - g_regScoreBase[1];
+    if (team1SecondHalf < 0 || team2SecondHalf < 0) {
+        log_ktp("event=REG_SCORE_UNDERFLOW match_id=%s allies=%d axis=%d base=%d,%d",
+                g_matchId, g_matchScore[1], g_matchScore[2], g_regScoreBase[1], g_regScoreBase[2]);
+    }
     if (team1SecondHalf < 0) team1SecondHalf = 0;
     if (team2SecondHalf < 0) team2SecondHalf = 0;
-    new team1Total = g_matchScore[2];
-    new team2Total = g_matchScore[1];
+    new team1Total = g_firstHalfScore[1] + team1SecondHalf;
+    new team2Total = g_firstHalfScore[2] + team2SecondHalf;
 
     log_ktp("event=HALF_END half=2nd map=%s match_id=%s score=%s_%d-%d_%s",
             g_matchMap, g_matchId, g_team1Name, team1SecondHalf, team2SecondHalf, g_team2Name);
@@ -1598,10 +1613,33 @@ public task_halftime_watchdog() {
     server_exec();
 }
 
-// General changelevel watchdog: fires if a no-match changelevel didn't complete within 15 seconds.
-// This catches the case where the server gets stuck in intermission with no match active,
-// endlessly cycling through the mapcycle calling pfnChangeLevel (spawncount guard drops all calls).
+stock match_phase_bits() {
+    return (g_matchLive ? 1 : 0) | (g_matchPending ? 2 : 0) | (g_preStartPending ? 4 : 0);
+}
+
+// One watchdog per map cycle for every changelevel exit except the first-half end,
+// which has its own. Every later hook call returns at a debounce, so this is the
+// only chance to arm it.
+stock arm_changelevel_watchdog(const target[]) {
+    if (g_generalWatchdogArmed) return;
+    g_generalWatchdogArmed = true;
+    g_generalWatchdogPhase = match_phase_bits();
+    copy(g_generalWatchdogMap, charsmax(g_generalWatchdogMap), target);
+    remove_task(g_taskGeneralWatchdogId);
+    set_task(15.0, "task_general_changelevel_watchdog", g_taskGeneralWatchdogId);
+}
+
+// General changelevel watchdog: fires if a changelevel didn't complete within 15 seconds.
+// This catches the case where the server gets stuck in intermission, endlessly cycling
+// through the mapcycle calling pfnChangeLevel (spawncount guard drops all calls).
 public task_general_changelevel_watchdog() {
+    // A match that went pending or live since the arm means the map is in use; a
+    // forced reload would throw it away.
+    if (match_phase_bits() & ~g_generalWatchdogPhase) {
+        log_ktp("event=GENERAL_WATCHDOG_SKIPPED reason=match_started armed_phase=%d phase=%d targetMap=%s",
+                g_generalWatchdogPhase, match_phase_bits(), g_generalWatchdogMap);
+        return;
+    }
     log_amx("[KTP] WARNING: General changelevel watchdog fired - map change did not complete within 15s, forcing map reload");
     log_ktp("event=GENERAL_WATCHDOG_FIRED targetMap=%s currentMap=%s", g_generalWatchdogMap, g_currentMap);
 
@@ -1840,6 +1878,17 @@ stock stop_periodic_score_save() {
     remove_task(g_taskScoreSaveId);
 }
 
+// The 2nd-half scoreboard now carries the first half: Allies is team 2, Axis team 1.
+stock set_reg_score_base() {
+    g_regScoreBase[1] = g_firstHalfScore[2];
+    g_regScoreBase[2] = g_firstHalfScore[1];
+}
+
+stock clear_reg_score_base() {
+    g_regScoreBase[1] = 0;
+    g_regScoreBase[2] = 0;
+}
+
 // Delayed score restoration for 2nd half or OT (waits for round restart to complete)
 public task_delayed_score_restore() {
     log_ktp("event=DELAYED_SCORE_RESTORE_START matchLive=%d half=%d inOT=%d pendingAllies=%d pendingAxis=%d",
@@ -1883,6 +1932,8 @@ public task_delayed_score_restore() {
     if (afterAllies != g_pendingScoreAllies || afterAxis != g_pendingScoreAxis) {
         log_ktp("event=DODX_SCORE_BROADCAST_VERIFY_FAIL expected_allies=%d got=%d expected_axis=%d got=%d",
                 g_pendingScoreAllies, afterAllies, g_pendingScoreAxis, afterAxis);
+    } else if (!g_inOvertime && g_currentHalf == 2) {
+        set_reg_score_base();
     }
     #endif
 
@@ -2667,8 +2718,9 @@ stock update_server_hostname() {
         formatex(hostname, charsmax(hostname), "%s - %s - %s", g_baseHostname, typeStr, stateStr);
     }
 
-    server_cmd("hostname ^"%s^"", hostname);
-    server_exec();
+    // A cvar write, not server_cmd + server_exec: this runs inside the changelevel
+    // hooks, and server_exec would run whatever else is queued in the same frame.
+    set_cvar_string("hostname", hostname);
     log_ktp("event=HOSTNAME_UPDATE hostname='%s'", hostname);
 }
 
@@ -6279,6 +6331,7 @@ public plugin_init() {
     // first OT round of the next match on this process.
     g_otScoreBase[1] = 0;
     g_otScoreBase[2] = 0;
+    clear_reg_score_base();
 
     // Same rule, and now load-bearing: g_otRound gates the map-config budget
     // reseed and g_inOvertime gates the H1 seed/score-reset/roster-clear. Safe to
@@ -7153,6 +7206,7 @@ public plugin_end() {
     remove_task(g_taskUnreadyReminderId);
     remove_task(g_taskScoreSaveId);
     remove_task(g_taskHalftimeWatchdogId);
+    remove_task(g_taskGeneralWatchdogId);
     remove_task(g_taskContinuationAnnounceId);
     remove_task(g_taskContinuationReminderId);
     remove_task(g_taskContinuationReminderId + 1);
@@ -7242,6 +7296,7 @@ stock clear_competitive_match_flags(const reason[]) {
     // OT per-round score base is match-scoped.
     g_otScoreBase[1] = 0;
     g_otScoreBase[2] = 0;
+    clear_reg_score_base();
     if (get_cvar_num("ktp_match_competitive")) {
         log_ktp("event=COMPETITIVE_FLAG_CLEARED reason=%s", reason);
     }
@@ -10442,6 +10497,7 @@ stock execute_restart_half(id, const name[], const sid[], const ip[]) {
 
     // Reset scoreboard to 1st half scores only (2nd half goes back to 0-0)
     // In 2nd half: Allies = Team 2, Axis = Team 1
+    clear_reg_score_base();  // the round restart wipes the scoreboard; the restore re-sets it
     // So: Allies scoreboard = Team 2's 1st half score, Axis scoreboard = Team 1's 1st half score
     #if defined HAS_DODX
     if (dodx_has_gamerules()) {
@@ -10761,7 +10817,11 @@ stock execute_setstate(id, const name[], const sid[], const ip[], half, allies, 
     if (dodx_has_gamerules()) {
         dodx_set_team_score(1, allies);
         dodx_set_team_score(2, axis);
+        // The written totals include the first half.
+        if (half == 2) set_reg_score_base();
+        else clear_reg_score_base();
     } else {
+        clear_reg_score_base();
         g_pendingScoreAllies = allies;
         g_pendingScoreAxis = axis;
         schedule_score_restoration();
@@ -11213,6 +11273,7 @@ public cmd_ready(id) {
             g_currentHalf = 2;
             g_secondHalfPending = false;
             copy(halfText, charsmax(halfText), "2nd half");
+            clear_reg_score_base();  // stays 0 unless the delayed restore verifies
 
             // Announce 2nd half with team side swap and first half scores
             announce_all("=== 2nd HALF STARTING ===");

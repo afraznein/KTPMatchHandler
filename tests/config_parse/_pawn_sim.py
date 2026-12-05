@@ -6,7 +6,7 @@ play a sequence of RoundState messages through the real logic instead of greppin
 for the lines it hopes are there.
 
 Supported: if/else, return, `new` locals, expression statements, assignment,
-&& || ! ?: comparisons and arithmetic, calls, string indexing, cell arrays a test
+&& || ! ?: comparisons, arithmetic and | & ~, calls, string indexing, cell arrays a test
 seeds as lists, tags (ignored), #if defined / #else / #endif, #pragma (ignored). Anything else raises, so a handler that grows a loop
 fails loudly here rather than being half-simulated.
 """
@@ -149,7 +149,7 @@ _TOKEN = re.compile(r"""
   | (?P<tag>[A-Za-z_]\w*:(?=[A-Za-z_(]))
   | (?P<num>\d+\.\d+|\d+)
   | (?P<id>[A-Za-z_]\w*)
-  | (?P<op>&&|\|\||==|!=|<=|>=|\+\+|--|\+=|-=|[-+*/%!<>=?:(){}\[\],;])
+  | (?P<op>&&|\|\||==|!=|<=|>=|\+\+|--|\+=|-=|[-+*/%!<>=?:(){}\[\],;&|~])
 """, re.X)
 
 
@@ -179,8 +179,8 @@ def tokenize(text: str):
 
 # ---------------------------------------------------------------- parser ----
 
-_BINARY = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, ">": 4, "<=": 4, ">=": 4,
-           "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
+_BINARY = {"||": 1, "&&": 2, "|": 3, "&": 4, "==": 5, "!=": 5, "<": 6, ">": 6, "<=": 6, ">=": 6,
+           "+": 7, "-": 7, "*": 8, "/": 8, "%": 8}
 
 
 class Parser:
@@ -296,6 +296,9 @@ class Parser:
         if self.peek("-"):
             self.take()
             return ("neg", self.unary())
+        if self.peek("~"):
+            self.take()
+            return ("inv", self.unary())
         return self.postfix(self.primary())
 
     def primary(self):
@@ -540,6 +543,8 @@ class Sim:
             return not self._truth(self._eval(node[1], local))
         if kind == "neg":
             return -self._eval(node[1], local)
+        if kind == "inv":
+            return ~int(self._eval(node[1], local))
         if kind == "cond":
             return self._eval(node[2] if self._truth(self._eval(node[1], local)) else node[3], local)
         if kind == "index":
@@ -557,7 +562,8 @@ class Sim:
             return {"==": lambda: a == b, "!=": lambda: a != b, "<": lambda: a < b,
                     ">": lambda: a > b, "<=": lambda: a <= b, ">=": lambda: a >= b,
                     "+": lambda: a + b, "-": lambda: a - b, "*": lambda: a * b,
-                    "/": lambda: a / b, "%": lambda: a % b}[op]()
+                    "/": lambda: a / b, "%": lambda: a % b,
+                    "|": lambda: int(a) | int(b), "&": lambda: int(a) & int(b)}[op]()
         if kind == "assign":
             op, target, value = node[1], node[2], self._eval(node[3], local)
             if target[0] == "index" and op == "=":

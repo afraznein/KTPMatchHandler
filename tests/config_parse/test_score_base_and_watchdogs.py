@@ -1,0 +1,209 @@
+"""The regulation final when the scoreboard restore did not take, and the changelevel watchdogs.
+
+The second-half scoreboard carries the first half only if the delayed restore
+landed. The final is first half plus (scoreboard minus base), with the base set
+only by a verified restore, so a restore that failed no longer hands the match to
+the wrong team. Every changelevel exit the plugin owns arms a watchdog, and the
+watchdog stands down if a match has started on the map since. The arithmetic and
+the watchdog run through _pawn_sim; where they are wired is held by source contract.
+"""
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from ._pawn_sim import Sim, Source
+from .conftest import REPO_ROOT
+
+SOURCE = (REPO_ROOT / "KTPMatchHandler.sma").read_text(encoding="utf-8")
+
+
+def _between(start: str, end: str) -> str:
+    start_at = SOURCE.index(start)
+    return SOURCE[start_at:SOURCE.index(end, start_at)]
+
+
+def _code(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//.*", "", text)
+
+
+@pytest.fixture(scope="module")
+def source():
+    return Source()
+
+
+# ------------------------------------------------------------- regulation final
+
+def _final(source, h1, scoreboard, base):
+    sim = Sim(source)
+    sim.g.update(g_firstHalfScore=[0, *h1], g_matchScore=[0, *scoreboard], g_regScoreBase=[0, *base])
+    local = {}
+    sim._exec(source.fragment("// Teams swapped sides: team 1 is on Axis", "new team2Total = "), local)
+    return sim, (local["team1Total"], local["team2Total"])
+
+
+def test_a_verified_restore_reads_the_scoreboard_as_the_total(source) -> None:
+    # Team 1 won the first half 5-1 and is on Axis; the scoreboard carries it.
+    sim, totals = _final(source, (5, 1), scoreboard=(1 + 3, 5 + 2), base=(1, 5))
+    assert totals == (7, 4)
+    assert not sim.ktp("REG_SCORE_BASE_UNSET")
+
+
+def test_a_failed_restore_adds_the_first_half_back(source) -> None:
+    # Scoreboard started the 2nd half at 0-0: team 1 lost it 2-3 but won 7-4 overall.
+    sim, totals = _final(source, (5, 1), scoreboard=(3, 2), base=(0, 0))
+    assert totals == (7, 4)
+    assert sim.ktp("REG_SCORE_BASE_UNSET")
+
+
+def test_a_scoreless_first_half_does_not_report_an_unset_base(source) -> None:
+    sim, totals = _final(source, (0, 0), scoreboard=(3, 2), base=(0, 0))
+    assert totals == (2, 3)
+    assert not sim.ktp("REG_SCORE_BASE_UNSET")
+
+
+def test_a_scoreboard_below_the_base_is_logged_not_hidden(source) -> None:
+    sim, totals = _final(source, (5, 1), scoreboard=(0, 0), base=(1, 5))
+    assert totals == (5, 1)
+    assert sim.ktp("REG_SCORE_UNDERFLOW")
+
+
+def test_the_base_is_set_only_on_a_verified_regulation_restore() -> None:
+    body = _code(_between("public task_delayed_score_restore() {", "if (g_inOvertime) {\n        // OT: Chat"))
+    assert re.search(r"DODX_SCORE_BROADCAST_VERIFY_FAIL[^;]*;\s*\} else if \(!g_inOvertime && g_currentHalf == 2\) "
+                     r"\{\s*set_reg_score_base\(\);", body)
+    assert body.index('if (!dodx_has_gamerules()) {') < body.index("set_reg_score_base();")
+    setter = _code(_between("stock set_reg_score_base() {", "stock clear_reg_score_base() {"))
+    assert "g_regScoreBase[1] = g_firstHalfScore[2];" in setter
+    assert "g_regScoreBase[2] = g_firstHalfScore[1];" in setter
+
+
+def test_the_base_is_cleared_wherever_the_scoreboard_restarts() -> None:
+    golive = _code(_between('copy(halfText, charsmax(halfText), "2nd half");', "SCOREBOARD_RESTORE_SKIPPED"))
+    assert "clear_reg_score_base();" in golive
+    assert golive.index("clear_reg_score_base();") < golive.index("g_scoreRestoreAfterConfig = true;")
+    restart = _code(_between("// Reset scoreboard to 1st half scores only", "RESTARTHALF_SCORES_RESET"))
+    assert "clear_reg_score_base();" in restart
+    assert "clear_reg_score_base();" in _code(_between("stock clear_competitive_match_flags(", "\n}\n"))
+
+
+def test_setstate_sets_the_base_for_a_direct_second_half_write() -> None:
+    body = _code(_between("stock execute_setstate(", "SETSTATE_SCORE_DEFERRED"))
+    assert re.search(r"dodx_set_team_score\(2, axis\);\s*if \(half == 2\) set_reg_score_base\(\);\s*"
+                     r"else clear_reg_score_base\(\);", body)
+    assert re.search(r"\} else \{\s*clear_reg_score_base\(\);\s*g_pendingScoreAllies = allies;", body)
+
+
+# ------------------------------------------------------------- watchdogs
+
+class WatchdogSim(Sim):
+    def __init__(self, source):
+        super().__init__(source)
+        self.g.update(HC_CONTINUE=0, ATYPE_STRING=2, print_chat=3, sizeof=0)
+        self.redirect = None
+        self._funcs["disarm_ready_override"] = None
+        self._funcs["process_second_half_end_changelevel"] = None
+        self._funcs["process_ot_round_end_changelevel"] = None
+        self._funcs["handle_first_half_end"] = None
+        self.stay_tied = False
+
+    def native(self, name, args):
+        if name == "SetHookChainArg":
+            self.redirect = args[2]
+            return 1
+        if name in ("client_print", "arrayset", "disarm_ready_override", "handle_first_half_end"):
+            return 0
+        if name == "process_second_half_end_changelevel":
+            self.g["g_matchLive"] = False
+            return 0
+        if name == "process_ot_round_end_changelevel":
+            if not self.stay_tied:
+                self.g["g_matchLive"] = False
+            return int(self.stay_tied)
+        return super().native(name, args)
+
+    def watchdog_armed(self):
+        return [t for t in self.tasks if t[3] == "task_general_changelevel_watchdog"]
+
+    def fire_watchdog(self):
+        self.call("task_general_changelevel_watchdog", [])
+
+
+def _sim(source, **state):
+    sim = WatchdogSim(source)
+    sim.g.update(g_matchLive=False, g_matchPending=False, g_preStartPending=False,
+                 g_secondHalfPending=False, g_inOvertime=False, g_otRound=0, g_currentHalf=1,
+                 g_pfnChangeLevelProcessed=False, g_changeLevelHandled=False,
+                 g_generalWatchdogArmed=False, g_matchMap="dod_anzio", g_currentMap="dod_anzio")
+    sim.g.update(state)
+    return sim
+
+
+@pytest.mark.parametrize("state,target", [
+    (dict(g_matchPending=True), "dod_next"),                                   # 1st-half ready-up cancel
+    (dict(g_matchPending=True, g_secondHalfPending=True), "dod_anzio"),        # 2nd-half ready-up reload
+    (dict(g_matchLive=True, g_currentHalf=2), "dod_next"),                     # regulation match end
+    (dict(g_matchLive=True, g_inOvertime=True, g_otRound=1), "dod_next"),      # OT match end
+])
+def test_every_changelevel_exit_arms_a_watchdog(source, state, target) -> None:
+    sim = _sim(source, **state)
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    assert len(sim.watchdog_armed()) == 1
+    assert sim.g["g_generalWatchdogMap"] == target
+
+
+def test_a_tied_ot_round_arms_one_for_the_match_map(source) -> None:
+    sim = _sim(source, g_matchLive=True, g_inOvertime=True, g_otRound=1)
+    sim.stay_tied = True
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    assert sim.redirect == "dod_anzio"
+    assert sim.g["g_generalWatchdogMap"] == "dod_anzio"
+    # Still live, as when it was armed: a stalled load is reloaded.
+    sim.fire_watchdog()
+    assert sim.called("server_cmd") and not sim.ktp("GENERAL_WATCHDOG_SKIPPED")
+
+
+def test_the_first_half_end_keeps_its_own_watchdog_only(source) -> None:
+    sim = _sim(source, g_matchLive=True, g_currentHalf=1)
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    assert sim.watchdog_armed() == []
+
+
+def test_a_stalled_cycle_with_no_match_is_reloaded(source) -> None:
+    sim = _sim(source)
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    sim.fire_watchdog()
+    assert sim.called("server_cmd") and sim.ktp("GENERAL_WATCHDOG_FIRED")
+
+
+def test_a_match_started_since_the_arm_stands_the_watchdog_down(source) -> None:
+    sim = _sim(source)
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    sim.g["g_preStartPending"] = True
+    sim.fire_watchdog()
+    assert not sim.called("server_cmd")
+    assert sim.ktp("GENERAL_WATCHDOG_SKIPPED")
+
+
+def test_a_reloading_ready_up_that_stays_pending_is_still_reloaded(source) -> None:
+    sim = _sim(source, g_matchPending=True, g_secondHalfPending=True)
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    sim.fire_watchdog()
+    assert sim.called("server_cmd") and not sim.ktp("GENERAL_WATCHDOG_SKIPPED")
+
+
+def test_the_debounced_repeats_do_not_rearm(source) -> None:
+    sim = _sim(source, g_matchPending=True)
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    assert len(sim.watchdog_armed()) == 1
+
+
+# ------------------------------------------------------------- hostname
+
+def test_the_hostname_is_a_cvar_write_with_no_buffer_flush() -> None:
+    body = _code(_between("stock update_server_hostname() {", "\n}\n"))
+    assert 'set_cvar_string("hostname", hostname);' in body
+    assert "server_exec" not in body and "server_cmd" not in body
