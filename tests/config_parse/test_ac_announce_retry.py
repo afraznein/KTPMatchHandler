@@ -93,7 +93,7 @@ def test_reannounce_rides_the_existing_flush_task() -> None:
     body = _function_body("public task_flush_weapon_timeline(")
     assert "ac_announce_reannounce_if_unconfirmed()" in body
     assert body.index("ac_announce_reannounce_if_unconfirmed()") < body.index(
-        "send_ac_weapon_timeline_batch()"
+        "send_ac_batches()"
     ), "the announce must be re-sent before the batches that depend on its match_id"
 
 

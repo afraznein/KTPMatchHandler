@@ -10,6 +10,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.194] - 2026-12-05
+
+### Fixed
+
+- **The last seconds of every first half reach the AC API.** The first-half end
+  cleared the match context without sending the AC batches, so the weapon timeline,
+  aim windows and shot ring buffered since the last 30 s flush were discarded by the
+  next flush on the new map. It now drains all three before the clear, as the match
+  teardown does. The match-end close also drains the aim windows now; it drained the
+  other two but not that one.
+- **A tied OT round closes like a first-half end.** The still-tied exit now flushes
+  and resets the DODX stats, drains the AC batches, clears the match context and logs
+  `KTP_HALF_END` with `(half "OTn")` for the round that just ended. It used to leave
+  the match context set through the next round's ready-up, so warmup kills were
+  flushed to HLStatsX under the match id and warmup weapon events went to the AC API
+  every 30 s. HLStatsX already parses `OTn` (half 2+n).
+- **The match-end AC close names its match and retries once.** It has its own
+  callback logging `AC_MATCH_END_OK`, `AC_MATCH_END_REFUSED` (4xx, not retried) or
+  `AC_MATCH_END_FAILED` with the match id and endpoint, instead of the shared
+  anonymous `AC_CURL_ERROR`. An end that was not confirmed is re-sent once, 10 s
+  after `plugin_cfg` on the next map (`AC_MATCH_END_RETRY`, then
+  `AC_MATCH_END_GIVEUP`). The end is sent one frame before a blocking map load, and a
+  timeout there left the AC row's `ended_at` NULL. `AC_MATCH_END_SEND` gains
+  `attempt=`. The API dedups ends, so a retry after a late success is harmless.
+
+### Tests
+
+- `tests/config_parse/test_ac_stream_boundaries.py`: the drain order at the first-half
+  end, the tied OT round and the match end; the end callback and the retry task, the
+  retry run through `_pawn_sim`. `test_match_boundary_epoch.py` and
+  `test_ac_announce_retry.py` updated for the second `KTP_HALF_END` emitter and the
+  shared drain.
+
 ## [0.10.193] - 2026-12-03
 
 Carries the 0.10.192 TLS change, so it needs the same curl module (1.4.0-ktp).
