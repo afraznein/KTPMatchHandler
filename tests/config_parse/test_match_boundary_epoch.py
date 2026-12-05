@@ -85,10 +85,14 @@ def test_every_match_start_emitter_carries_the_epoch(source, func):
 
 
 def test_half_end_carries_the_epoch(source):
-    emits = re.findall(r'log_message\("KTP_HALF_END[^\n]*', source.code)
-    assert len(emits) == 1
-    assert '(half ^"1st^") (event_epoch ^"%d^")"' in emits[0], emits[0]
-    assert emits[0].rstrip().endswith('get_systime());'), emits[0]
+    # The first half and a tied OT round; the OT emitter wraps its arguments.
+    emits = re.findall(r'log_message\("KTP_HALF_END[^;]*;', source.code)
+    assert len(emits) == 2
+    halves = sorted(re.search(r'\(half \^"([^^]*)\^"\)', e).group(1) for e in emits)
+    assert halves == ["1st", "OT%d"]
+    for e in emits:
+        assert '(event_epoch ^"%d^")"' in e, e
+        assert e.rstrip().endswith('get_systime());'), e
 
 
 def test_no_match_start_or_half_end_emitter_is_missed(source):

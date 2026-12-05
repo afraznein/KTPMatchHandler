@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.193"
+#define PLUGIN_VERSION "0.10.194"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -133,6 +133,13 @@ new g_acServerSecretHeader[160];     // pre-formatted "X-Server-Secret: ..." (pe
 new g_acServerEndpoint[48];          // "ip:port" of THIS server, built at plugin_cfg
 new g_acAnnouncePayload[512];        // JSON body buffer for POST /api/match/announce
 new g_acEndPayload[256];             // JSON body buffer for POST /api/match/end
+// The end POST is sent one frame before a blocking map load, so it gets one retry on
+// the next map. Globals outlive the changelevel; a later end replaces the pending one.
+new g_acEndMatchId[64];              // match_id of the end awaiting a 2xx; empty = none
+new g_acEndAttempts;
+#define AC_END_MAX_ATTEMPTS 2
+#define AC_END_RETRY_DELAY 10.0      // past the 3s timeout, so the first callback has landed
+new g_taskAcEndRetryId = 55635;
 // Announce delivery state. The announce is one POST per half at a 3s timeout, so a
 // dropped packet loses the match_id linkage permanently; these carry it to the
 // callback (which cannot see the caller's locals) and hold it for re-announce.
@@ -1370,6 +1377,26 @@ stock bool:process_ot_round_end_changelevel() {
             end_match_cleanup();
             return false;  // End match — cannot safely continue
         }
+
+        // Close the round like a first-half end, so the next round's warmup is not
+        // booked to the match. The AC send has to precede the context clear.
+        #if defined HAS_CURL
+        send_ac_batches();
+        #endif
+        #if defined HAS_DODX
+        if (g_hasDodxStatsNatives) {
+            dodx_set_stats_paused(0);
+            new flushed = dodx_flush_all_stats();
+            new cleared = ktp_reset_all_wstats();
+            log_ktp("event=STATS_FLUSH type=ot_round players=%d cleared=%d match_id=%s round=%d",
+                    flushed, cleared, g_matchId, g_otRound);
+            ktp_set_match_context("");
+            log_ktp("event=MATCH_ID_CLEARED reason=ot_round_tied");
+        }
+        #endif
+        log_message("KTP_HALF_END (matchid ^"%s^") (map ^"%s^") (half ^"OT%d^") (event_epoch ^"%d^")",
+                    g_matchId, g_matchMap, g_otRound, get_systime());
+
         g_otRound++;
         g_otTeam1StartsAs = (g_otTeam1StartsAs == 1) ? 2 : 1;  // Swap sides
 
@@ -1454,6 +1481,11 @@ stock ktp_reset_test_native_state(const reason[]) {
 stock handle_first_half_end() {
     g_secondHalfPending = true;
     g_roundLive = false;  // Round is frozen at half end
+
+    // Before the context clear below, or the half's last seconds are discarded.
+    #if defined HAS_CURL
+    send_ac_batches();
+    #endif
 
     // Flush 1st half stats WITH matchid (same matchid continues to 2nd half)
     #if defined HAS_DODX
@@ -4223,6 +4255,8 @@ stock ktp_reset_test_ac_state() {
     // earlier match after all authoritative counts have gone to zero.
     g_acAnnouncePayload[0] = EOS;
     g_acEndPayload[0] = EOS;
+    g_acEndMatchId[0] = EOS;
+    g_acEndAttempts = 0;
     g_acLiveBody[0] = EOS;
     ac_announce_state_reset();
     g_weaponTimelineJsonBuf[0] = EOS;
@@ -4255,11 +4289,9 @@ stock send_ac_match_end(const matchId[]) {
     // match ended. Otherwise the next 30s periodic flush would either
     // (a) see an empty match_id and drop the events on the floor, or
     // (b) attribute the events to a different match if a new one started.
-    // Order matters: drain → mark ended.
-    send_ac_weapon_timeline_batch();
-    // Same reasoning for the shot ring: drain the tail of the deciding round
-    // while the match id can still be read.
-    send_ac_weapon_fire_batch();
+    // Order matters: drain → mark ended. All three streams, the aim windows
+    // included: each one discards its buffer once the id is gone.
+    send_ac_batches();
 
     // Carried for symmetry and forward-compatibility only: today's
     // MatchEndRequest has no matchType and /api/match/end never writes the
@@ -4272,12 +4304,23 @@ stock send_ac_match_end(const matchId[]) {
         "{^"matchId^":^"%s^",^"serverEndpoint^":^"%s^",^"matchType^":^"%s^"}",
         matchId, g_acServerEndpoint, acMatchType);
 
+    copy(g_acEndMatchId, charsmax(g_acEndMatchId), matchId);
+    g_acEndAttempts = 0;
+    ac_end_post();
+}
+
+// Posts g_acEndPayload for g_acEndMatchId. The id rides the request so a late
+// callback for an earlier match can neither confirm nor clear the current one.
+stock ac_end_post() {
+    g_acEndAttempts++;
+
     new url[256];
     formatex(url, charsmax(url), "%s/api/match/end", g_acApiBaseUrl);
 
     new CURL:curl = curl_easy_init();
     if (!curl) {
-        log_ktp("event=AC_ERROR reason='curl_init_failed' endpoint=end");
+        log_ktp("event=AC_MATCH_END_FAILED reason=curl_init_failed match_id=%s attempt=%d",
+            g_acEndMatchId, g_acEndAttempts);
         return;
     }
 
@@ -4287,8 +4330,56 @@ stock send_ac_match_end(const matchId[]) {
     curl_easy_setopt(curl, CURLOPT_COPYPOSTFIELDS, g_acEndPayload);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 3);
 
-    log_ktp("event=AC_MATCH_END_SEND match_id=%s endpoint=%s", matchId, g_acServerEndpoint);
-    curl_easy_perform(curl, "ac_callback");
+    log_ktp("event=AC_MATCH_END_SEND match_id=%s endpoint=%s attempt=%d",
+        g_acEndMatchId, g_acServerEndpoint, g_acEndAttempts);
+    curl_easy_perform(curl, "ac_end_callback", g_acEndMatchId, sizeof(g_acEndMatchId));
+}
+
+public ac_end_callback(CURL:curl, CURLcode:code, const data[]) {
+    new matchId[64];
+    copy(matchId, charsmax(matchId), data);
+    new httpCode = 0;
+
+    if (code != CURLE_OK) {
+        new error[128];
+        curl_easy_strerror(code, error, charsmax(error));
+        log_ktp("event=AC_MATCH_END_FAILED reason=curl curl_code=%d error='%s' match_id=%s endpoint=%s",
+            _:code, error, matchId, g_acServerEndpoint);
+    } else {
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, httpCode);
+        if (httpCode >= 200 && httpCode < 300) {
+            log_ktp("event=AC_MATCH_END_OK http=%d match_id=%s endpoint=%s", httpCode, matchId, g_acServerEndpoint);
+        } else if (httpCode >= 400 && httpCode < 500) {
+            // A definite refusal; sending the same body again cannot change it.
+            log_ktp("event=AC_MATCH_END_REFUSED http=%d match_id=%s endpoint=%s", httpCode, matchId, g_acServerEndpoint);
+        } else {
+            log_ktp("event=AC_MATCH_END_FAILED reason=http http=%d match_id=%s endpoint=%s",
+                httpCode, matchId, g_acServerEndpoint);
+        }
+    }
+
+    if (httpCode >= 200 && httpCode < 500 && equal(matchId, g_acEndMatchId)) {
+        g_acEndMatchId[0] = EOS;
+    }
+
+    curl_easy_cleanup(curl);
+    // g_acCurlHeaders is persistent — never free here (async-safety, same principle as g_curlHeaders).
+}
+
+// Armed from plugin_cfg: an end sent just before a map load can time out while the
+// load holds the game thread, and the API then keeps re-serving the match as current.
+public task_ac_end_retry() {
+    if (!g_acEndMatchId[0]) return;
+    if (g_acEndAttempts >= AC_END_MAX_ATTEMPTS) {
+        log_ktp("event=AC_MATCH_END_GIVEUP match_id=%s endpoint=%s attempts=%d",
+            g_acEndMatchId, g_acServerEndpoint, g_acEndAttempts);
+        g_acEndMatchId[0] = EOS;
+        return;
+    }
+    if (!g_acApiBaseUrl[0] || !g_acServerSecret[0] || !g_acServerEndpoint[0]) return;
+    log_ktp("event=AC_MATCH_END_RETRY match_id=%s endpoint=%s attempt=%d",
+        g_acEndMatchId, g_acServerEndpoint, g_acEndAttempts + 1);
+    ac_end_post();
 }
 
 // ================ 0.5.0 Weapon Timeline Batch Flush ================
@@ -5012,13 +5103,21 @@ public task_flush_weapon_timeline() {
     // the AC cannot resolve, so re-announcing is the precondition for the rest.
     ac_announce_reannounce_if_unconfirmed();
 
+    send_ac_batches();
+#endif
+}
+
+#if defined HAS_CURL
+// Every batch reads dodx_get_match_id() and discards its buffer when it is empty,
+// so any exit that clears the match context must call this first.
+stock send_ac_batches() {
     send_ac_weapon_timeline_batch();
     // Same cadence, same task: a second timer would drift against this one and
     // make two payloads describing the same interval disagree about its bounds.
     send_ac_aim_geometry_batch();
     send_ac_weapon_fire_batch();
-#endif
 }
+#endif
 
 // ================= INI map→cfg =================
 stock load_map_mappings() {
@@ -6196,8 +6295,8 @@ public plugin_init() {
 
     // Slots reshuffle across a map change while extension-mode globals persist,
     // so the fire-batch slot cache must start every map unmapped. Deliberately
-    // NOT fire_batch_reset(): shots buffered before a halftime changelevel keep
-    // their captured identity and still owe the next flush.
+    // NOT fire_batch_reset(): a buffered shot keeps its captured identity, and the
+    // next flush decides whether it is sent. Half ends drain before the changelevel.
     for (new i = 0; i <= MAX_PLAYERS; i++) g_fireSlotCache[i] = -1;
 
     // Register forwards for external plugins (KTPHLTVRecorder, etc.)
@@ -6685,6 +6784,10 @@ public plugin_cfg() {
                  "X-Server-Secret: %s", g_acServerSecret);
         g_acCurlHeaders = curl_slist_append(g_acCurlHeaders, g_acServerSecretHeader);
         log_ktp("event=AC_CURL_HEADERS_INIT persistent=1");
+    }
+    if (g_acEndMatchId[0]) {
+        remove_task(g_taskAcEndRetryId);
+        set_task(AC_END_RETRY_DELAY, "task_ac_end_retry", g_taskAcEndRetryId);
     }
     #endif
 
