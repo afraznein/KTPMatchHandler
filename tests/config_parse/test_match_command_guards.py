@@ -67,6 +67,25 @@ def test_only_that_side_or_an_admin_may_rename_it() -> None:
     assert body.index(gate) < body.index("set_team_name(teamId, teamname)")
 
 
+def _resetnames() -> str:
+    return _code(_between("public cmd_resetteamnames(id) {", "// ========== SCORE COMMAND"))
+
+
+def test_resetnames_stops_once_sides_no_longer_match_identity() -> None:
+    body = _resetnames()
+    gate = "if (g_secondHalfPending || g_inOvertime) {"
+    assert gate in body
+    assert body.index(gate) < body.index("reset_team_names();")
+
+
+def test_only_a_player_on_a_team_or_an_admin_may_reset_the_names() -> None:
+    body = _resetnames()
+    assert "new team = get_user_team_id(id);" in body
+    gate = "if (team != 1 && team != 2 && !(get_user_flags(id) & ADMIN_RCON)) {"
+    assert gate in body
+    assert body.index(gate) < body.index("reset_team_names();")
+
+
 # ----------------------------------------------------------------- .setstate
 
 def test_setstate_re_emits_the_side_map_when_the_half_changes() -> None:
@@ -147,12 +166,23 @@ def test_three_failures_start_a_sixty_second_cooldown(source) -> None:
     assert sim.call("pw_cooldown_left", ["STEAM_0:1:2"]) == 0
 
 
-def test_failures_spread_out_do_not_add_up(source) -> None:
+def test_a_guesser_pacing_past_the_cooldown_still_trips_it(source) -> None:
+    sim = PasswordSim(source)
+    assert sim.g["PW_DECAY_SECS"] > sim.g["PW_COOLDOWN_SECS"]
+    sid = "STEAM_0:1:1"
+    sim.call("pw_record_failure", [sid])
+    sim.call("pw_record_failure", [sid])
+    sim.now += sim.g["PW_COOLDOWN_SECS"] + 1
+    assert sim.call("pw_record_failure", [sid]) is True
+    assert sim.call("pw_claim_notice", [sid]) is True
+
+
+def test_failures_spread_past_the_decay_window_do_not_add_up(source) -> None:
     sim = PasswordSim(source)
     sid = "STEAM_0:1:1"
     sim.call("pw_record_failure", [sid])
     sim.call("pw_record_failure", [sid])
-    sim.now += 61
+    sim.now += sim.g["PW_DECAY_SECS"] + 1
     assert sim.call("pw_record_failure", [sid]) is False
     assert sim.call("pw_cooldown_left", [sid]) == 0
     # CONTROL: the same three inside the window do start one.
