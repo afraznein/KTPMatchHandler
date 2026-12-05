@@ -6,7 +6,7 @@ play a sequence of RoundState messages through the real logic instead of greppin
 for the lines it hopes are there.
 
 Supported: if/else, return, `new` locals, expression statements, assignment,
-&& || ! ?: comparisons, arithmetic and | & ~, calls, string indexing, cell arrays a test
+&& || ! ?: comparisons, arithmetic and | & ~, postfix ++/-- as a statement, calls, string indexing, cell arrays a test
 seeds as lists, tags (ignored), #if defined / #else / #endif, #pragma (ignored). Anything else raises, so a handler that grows a loop
 fails loudly here rather than being half-simulated.
 """
@@ -333,6 +333,9 @@ class Parser:
                 idx = self.expr()
                 self.take("]")
                 node = ("index", node, idx)
+            elif self.peek("++") or self.peek("--"):
+                _, op = self.take()
+                return ("assign", "+=" if op == "++" else "-=", node, ("num", 1))
             else:
                 return node
 
