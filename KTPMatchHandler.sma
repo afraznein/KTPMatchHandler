@@ -1633,11 +1633,13 @@ stock arm_changelevel_watchdog(const target[]) {
 // This catches the case where the server gets stuck in intermission, endlessly cycling
 // through the mapcycle calling pfnChangeLevel (spawncount guard drops all calls).
 public task_general_changelevel_watchdog() {
-    // A match that went pending or live since the arm means the map is in use; a
-    // forced reload would throw it away.
-    if (match_phase_bits() & ~g_generalWatchdogPhase) {
-        log_ktp("event=GENERAL_WATCHDOG_SKIPPED reason=match_started armed_phase=%d phase=%d targetMap=%s",
+    // Only a match that went live since the arm stands it down. A ready-up can be
+    // typed during a stuck intermission, and standing down for one would leave the
+    // server stuck behind the debounce.
+    if (g_matchLive && !(g_generalWatchdogPhase & 1)) {
+        log_ktp("event=GENERAL_WATCHDOG_SKIPPED reason=match_live armed_phase=%d phase=%d targetMap=%s",
                 g_generalWatchdogPhase, match_phase_bits(), g_generalWatchdogMap);
+        g_generalWatchdogArmed = false;
         return;
     }
     log_amx("[KTP] WARNING: General changelevel watchdog fired - map change did not complete within 15s, forcing map reload");
@@ -1932,8 +1934,11 @@ public task_delayed_score_restore() {
     if (afterAllies != g_pendingScoreAllies || afterAxis != g_pendingScoreAxis) {
         log_ktp("event=DODX_SCORE_BROADCAST_VERIFY_FAIL expected_allies=%d got=%d expected_axis=%d got=%d",
                 g_pendingScoreAllies, afterAllies, g_pendingScoreAxis, afterAxis);
-    } else if (!g_inOvertime && g_currentHalf == 2) {
-        set_reg_score_base();
+    }
+    // Per side: a side whose write did not take keeps base 0 and gets its first half added back.
+    if (!g_inOvertime && g_currentHalf == 2) {
+        if (afterAllies == g_pendingScoreAllies) g_regScoreBase[1] = g_firstHalfScore[2];
+        if (afterAxis == g_pendingScoreAxis) g_regScoreBase[2] = g_firstHalfScore[1];
     }
     #endif
 
@@ -10817,7 +10822,9 @@ stock execute_setstate(id, const name[], const sid[], const ip[], half, allies, 
     if (dodx_has_gamerules()) {
         dodx_set_team_score(1, allies);
         dodx_set_team_score(2, axis);
-        // The written totals include the first half.
+        // The written totals include the first half. A restore still queued from
+        // go-live or .restarthalf would put the old first half back over them.
+        remove_task(g_taskScoreRestoreId);
         if (half == 2) set_reg_score_base();
         else clear_reg_score_base();
     } else {

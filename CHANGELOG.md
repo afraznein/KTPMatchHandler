@@ -16,8 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **The regulation final no longer trusts a scoreboard restore that failed.** Each
   team's total is now its first-half score plus (scoreboard minus a per-side base),
-  and the base is set only when the delayed restore read back the values it wrote
-  (or `.setstate` wrote 2nd-half totals directly). A restore that was skipped
+  and each side's base is set only when the delayed restore read back the value it
+  wrote for that side (or `.setstate` wrote 2nd-half totals directly, which also
+  cancels a restore still queued from go-live or `.restarthalf`). A restore that was skipped
   (`SCOREBOARD_RESTORE_SKIPPED`) or did not take leaves the base at 0, so the first
   half is added back instead of being lost; the final used to be the raw scoreboard,
   which then named the wrong winner. Logs `REG_SCORE_BASE_UNSET` at the second-half
@@ -32,8 +33,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   already had (the first-half end keeps its own 10 s one). All of them set
   `g_pfnChangeLevelProcessed`, so no later call could arm it, and a stalled load left
   the server in intermission until an admin `map` or the nightly restart. The
-  watchdog now stands down (`GENERAL_WATCHDOG_SKIPPED`) if a match went pending or
-  live after it was armed, and `plugin_end` removes it.
+  watchdog now stands down (`GENERAL_WATCHDOG_SKIPPED`, releasing the arm latch) only
+  if a match went live after it was armed; a ready-up typed during a stuck
+  intermission does not stop the reload. `plugin_end` removes it.
 
 ### Changed
 

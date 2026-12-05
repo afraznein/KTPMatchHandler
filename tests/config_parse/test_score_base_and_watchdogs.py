@@ -72,9 +72,10 @@ def test_a_scoreboard_below_the_base_is_logged_not_hidden(source) -> None:
 
 def test_the_base_is_set_only_on_a_verified_regulation_restore() -> None:
     body = _code(_between("public task_delayed_score_restore() {", "if (g_inOvertime) {\n        // OT: Chat"))
-    assert re.search(r"DODX_SCORE_BROADCAST_VERIFY_FAIL[^;]*;\s*\} else if \(!g_inOvertime && g_currentHalf == 2\) "
-                     r"\{\s*set_reg_score_base\(\);", body)
-    assert body.index('if (!dodx_has_gamerules()) {') < body.index("set_reg_score_base();")
+    assert "if (!g_inOvertime && g_currentHalf == 2) {" in body
+    assert "if (afterAllies == g_pendingScoreAllies) g_regScoreBase[1] = g_firstHalfScore[2];" in body
+    assert "if (afterAxis == g_pendingScoreAxis) g_regScoreBase[2] = g_firstHalfScore[1];" in body
+    assert body.index('if (!dodx_has_gamerules()) {') < body.index("g_regScoreBase[1] =")
     setter = _code(_between("stock set_reg_score_base() {", "stock clear_reg_score_base() {"))
     assert "g_regScoreBase[1] = g_firstHalfScore[2];" in setter
     assert "g_regScoreBase[2] = g_firstHalfScore[1];" in setter
@@ -91,8 +92,8 @@ def test_the_base_is_cleared_wherever_the_scoreboard_restarts() -> None:
 
 def test_setstate_sets_the_base_for_a_direct_second_half_write() -> None:
     body = _code(_between("stock execute_setstate(", "SETSTATE_SCORE_DEFERRED"))
-    assert re.search(r"dodx_set_team_score\(2, axis\);\s*if \(half == 2\) set_reg_score_base\(\);\s*"
-                     r"else clear_reg_score_base\(\);", body)
+    assert re.search(r"dodx_set_team_score\(2, axis\);\s*remove_task\(g_taskScoreRestoreId\);\s*"
+                     r"if \(half == 2\) set_reg_score_base\(\);\s*else clear_reg_score_base\(\);", body)
     assert re.search(r"\} else \{\s*clear_reg_score_base\(\);\s*g_pendingScoreAllies = allies;", body)
 
 
@@ -178,13 +179,23 @@ def test_a_stalled_cycle_with_no_match_is_reloaded(source) -> None:
     assert sim.called("server_cmd") and sim.ktp("GENERAL_WATCHDOG_FIRED")
 
 
-def test_a_match_started_since_the_arm_stands_the_watchdog_down(source) -> None:
+def test_a_match_live_since_the_arm_stands_the_watchdog_down(source) -> None:
+    sim = _sim(source)
+    sim.call("OnPfnChangeLevel", ["dod_next", ""])
+    sim.g["g_matchLive"] = True
+    sim.fire_watchdog()
+    assert not sim.called("server_cmd")
+    assert sim.ktp("GENERAL_WATCHDOG_SKIPPED")
+    # The latch is released, so the next changelevel exit can arm one.
+    assert not sim.g["g_generalWatchdogArmed"]
+
+
+def test_a_ready_up_typed_during_a_stuck_intermission_does_not_stand_it_down(source) -> None:
     sim = _sim(source)
     sim.call("OnPfnChangeLevel", ["dod_next", ""])
     sim.g["g_preStartPending"] = True
     sim.fire_watchdog()
-    assert not sim.called("server_cmd")
-    assert sim.ktp("GENERAL_WATCHDOG_SKIPPED")
+    assert sim.called("server_cmd") and not sim.ktp("GENERAL_WATCHDOG_SKIPPED")
 
 
 def test_a_reloading_ready_up_that_stays_pending_is_still_reloaded(source) -> None:
