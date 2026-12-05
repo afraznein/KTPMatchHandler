@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.195"
+#define PLUGIN_VERSION "0.10.196"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -419,7 +419,7 @@ new bool: g_matchLive = false;              // becomes true after first LIVE
 new bool: g_roundLive = true;              // Is current round in live play? (false during freeze)
 new bool: g_awaitingRoundLive = false;     // Waiting for RoundState=1 after match start?
 new bool: g_matchEnded = false;             // true after match ends - disables auto-DC technicals until new match
-new bool: g_inIntermission = false;         // true when timelimit expires - disables auto-DC during scoreboard
+new bool: g_inIntermission = false;         // set when the changelevel hook fires at a half end - disables auto-DC during scoreboard
 new bool: g_disableDiscord = false;         // when true, skip all Discord notifications
 new MatchType: g_matchType = MATCH_TYPE_COMPETITIVE; // Current match type
 new g_12manDuration = 20; // 12man match duration in minutes (20 or 15)
@@ -1119,7 +1119,7 @@ stock dispatch_changelevel_match_end(const map[], const bool:isPfnHook) {
         return HC_CONTINUE;
     }
 
-    // Regulation second half end (may trigger OT).
+    // Regulation second half end. OT is never automatic; it starts with .ktpOT/.draftOT.
     if (isPfnHook) {
         log_ktp("event=PFN_CHANGELEVEL_H2_END map=%s matchId=%s", map, g_matchId);
     } else {
@@ -1827,9 +1827,10 @@ stock do_periodic_score_save() {
     if (scoresChanged) {
         new buf[16];
         format_scores(buf, charsmax(buf), g_matchScore[1], g_matchScore[2]);
-        // Regulation halves only — an abandoned OT reports regulation totals from
-        // _ktp_reg, so it needs no key here, and routing the running OT score into
-        // _ktp_h1 is what used to overwrite the real half-1 record.
+        // Regulation halves only — an abandoned OT closes as aborted with its score
+        // rebuilt from _ktp_reg and _ktp_ots, so it needs no key here, and routing
+        // the running OT score into _ktp_h1 is what used to overwrite the real
+        // half-1 record.
         if (g_currentHalf == 1) {
             set_localinfo(LOCALINFO_H1_SCORES, buf);
         } else if (g_currentHalf == 2) {
@@ -8867,6 +8868,18 @@ public cmd_resetteamnames(id) {
         return PLUGIN_HANDLED;
     }
 
+    // Same gates as a rename: after halftime the names are fixed to team identity.
+    if (g_secondHalfPending || g_inOvertime) {
+        client_print(id, print_chat, "[KTP] Team names can only be changed before the 1st half.");
+        return PLUGIN_HANDLED;
+    }
+
+    new team = get_user_team_id(id);
+    if (team != 1 && team != 2 && !(get_user_flags(id) & ADMIN_RCON)) {
+        client_print(id, print_chat, "[KTP] Only a player on a team or an admin can reset the team names.");
+        return PLUGIN_HANDLED;
+    }
+
     new name[32];
     get_user_name(id, name, charsmax(name));
 
@@ -9150,6 +9163,8 @@ stock handle_say_command(id, bool:teamOnly) {
 // outlive a map change, so a cooldown does too.
 #define PW_FAIL_LIMIT 3
 #define PW_COOLDOWN_SECS 60
+// Longer than the cooldown, so a guesser pacing past the cooldown still adds up.
+#define PW_DECAY_SECS 600
 #define PW_TRACK_SLOTS 32
 new g_pwFailSid[PW_TRACK_SLOTS][44];
 new g_pwFailCount[PW_TRACK_SLOTS];
@@ -9185,7 +9200,7 @@ stock bool:pw_record_failure(const sid[]) {
     new slot = pw_fail_slot(sid, true);
     new now = get_systime();
     // A typo weeks ago should not count toward tonight's limit.
-    if (now - g_pwFailLast[slot] > PW_COOLDOWN_SECS) g_pwFailCount[slot] = 0;
+    if (now - g_pwFailLast[slot] > PW_DECAY_SECS) g_pwFailCount[slot] = 0;
     g_pwFailLast[slot] = now;
     new count = g_pwFailCount[slot] + 1;
     g_pwFailCount[slot] = count;

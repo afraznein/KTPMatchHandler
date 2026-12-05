@@ -1,6 +1,6 @@
 # KTP Match Handler
 
-**Version 0.10.195** - Advanced competitive match management system for Day of Defeat servers
+**Version 0.10.196** - Advanced competitive match management system for Day of Defeat servers
 
 A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-powered pause controls with real-time HUD updates, Discord integration, HLStatsX stats integration, match type differentiation, half tracking with context persistence, and comprehensive logging capabilities.
 
@@ -319,7 +319,7 @@ supported — the subsystem never had a start path and was removed in 0.10.167.
 .setallies <name>       Set custom Allies team name (a player on Allies, or an admin; before the 1st half only)
 .setaxis <name>         Set custom Axis team name (a player on Axis, or an admin; before the 1st half only)
 .names                  Show current team names
-.resetnames             Reset to default (Allies/Axis)
+.resetnames             Reset to default (Allies/Axis) (a player on a team, or an admin; before the 1st half only)
 .score                  Show current match score
 ```
 
@@ -848,7 +848,7 @@ For support and questions, please open an issue on GitHub.
 
 ## Status
 
-- **Current Version**: v0.10.195
+- **Current Version**: v0.10.196
 - **Status**: Production on KTP-ReHLDS extension mode. The version above is this tree's; which
   build the fleet runs is recorded by md5 outside this repo, not here
 - **Runs On**: KTP-ReHLDS + KTP-ReAPI + KTPAMXX (extension mode, no Metamod)
@@ -860,7 +860,7 @@ For support and questions, please open an issue on GitHub.
 
 ```
 ╔════════════════════════════════════════════════════════════╗
-║             KTP MATCH HANDLER v0.10.195                    ║
+║             KTP MATCH HANDLER v0.10.196                    ║
 ║              Quick Command Reference                       ║
 ╠════════════════════════════════════════════════════════════╣
 ║  MATCH CONTROL                                             ║
@@ -898,4 +898,4 @@ For support and questions, please open an issue on GitHub.
 
 ---
 
-**KTP Match Handler v0.10.195** - Making competitive Day of Defeat matches better, one pause at a time.
+**KTP Match Handler v0.10.196** - Making competitive Day of Defeat matches better, one pause at a time.

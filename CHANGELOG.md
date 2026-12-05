@@ -10,6 +10,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.196] - 2026-12-05
+
+### Fixed
+
+- **`.resetnames` has the same gates as `.setallies`/`.setaxis`.** It is refused
+  after halftime and in OT, and needs the caller on a team or `ADMIN_RCON`. It used
+  to check only that no half was live, so anyone, spectators included, could set
+  both names back to "Allies"/"Axis" during a second-half ready-up, after which the
+  final, the `MATCH_END` line, Discord and `ktp_match_end` named the wrong side and
+  the names could not be put back.
+- **A paced password guesser trips the cooldown.** Failed `.ktp`/`.ktpOT` passwords
+  now decay after 10 minutes (`PW_DECAY_SECS`) instead of after the 60 s cooldown,
+  so two wrong guesses every 61 s add up to the limit, start the cooldown and send
+  the admin notice. The limit (3) and the cooldown (60 s) are unchanged.
+
+### Changed
+
+- Comments that described removed behaviour: the periodic score save (an abandoned OT
+  closes as aborted), `g_inIntermission` (set by the changelevel hook, not at
+  timelimit), and the regulation end in the changelevel dispatch (OT is never
+  automatic).
+
+### Tests
+
+- `tests/config_parse/test_match_command_guards.py`: both `.resetnames` gates, and
+  the password limit run through `_pawn_sim` for a guesser pacing past the cooldown
+  and for failures spread past the decay window.
+
 ## [0.10.195] - 2026-12-05
 
 ### Fixed
