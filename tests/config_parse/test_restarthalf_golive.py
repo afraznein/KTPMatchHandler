@@ -27,7 +27,7 @@ def _restarted(source, clan_timer=10.0):
     """A live 2nd half whose HLStatsX context is open, then .restarthalf at T."""
     sim = Sim(source, clan_timer=clan_timer)
     sim.g.update(g_matchLive=True, g_currentHalf=2, g_roundLive=True,
-                 g_firstHalfScore=[0, 3, 1], g_matchScore=[0, 5, 4])
+                 g_firstHalfScore=[0, 3, 1], g_matchScore=[0, 5, 4], g_regScoreBase=[0, 1, 3])
     sim.hl_log.append((50.0, H2_START))
     sim.advance(T)
     assert not sim.paused and sim.daemon_round_live() == 1
@@ -102,7 +102,7 @@ def test_a_missing_round_signal_still_goes_live_and_reopens_hlstatsx(source):
 def test_a_restart_during_a_round_freeze_takes_over_the_freeze(source):
     sim = Sim(source)
     sim.g.update(g_matchLive=True, g_currentHalf=2, g_roundLive=True,
-                 g_firstHalfScore=[0, 3, 1], g_matchScore=[0, 5, 4])
+                 g_firstHalfScore=[0, 3, 1], g_matchScore=[0, 5, 4], g_regScoreBase=[0, 1, 3])
     sim.hl_log.append((50.0, H2_START))
     sim.round_state(T - 5.0, 3)       # a round win: freeze, watchdog armed
     sim.advance(T)

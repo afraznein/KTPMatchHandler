@@ -10,6 +10,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.195] - 2026-12-05
+
+### Fixed
+
+- **The regulation final no longer trusts a scoreboard restore that failed.** Each
+  team's total is now its first-half score plus (scoreboard minus a per-side base),
+  and each side's base is set only when the delayed restore read back the value it
+  wrote for that side (or `.setstate` wrote 2nd-half totals directly, which also
+  cancels a restore still queued from go-live or `.restarthalf`). A restore that was skipped
+  (`SCOREBOARD_RESTORE_SKIPPED`) or did not take leaves the base at 0, so the first
+  half is added back instead of being lost; the final used to be the raw scoreboard,
+  which then named the wrong winner. Logs `REG_SCORE_BASE_UNSET` at the second-half
+  end when the first half scored and the base was never set, and
+  `REG_SCORE_UNDERFLOW` instead of clamping a negative half silently. Unchanged when
+  the restore worked. The `.restarthalf` round restart clears the base until its own
+  restore verifies. The localinfo finalize path (`finalize_completed_second_half`,
+  the map-cycled-back case) still reads `_ktp_h2` as restored totals.
+- **Every changelevel exit arms a watchdog.** The OT still-tied redirect, the
+  second-half and OT match end, the first-half ready-up cancel and the 2nd-half/OT
+  ready-up reload now arm the 15 s changelevel watchdog that the no-match path
+  already had (the first-half end keeps its own 10 s one). All of them set
+  `g_pfnChangeLevelProcessed`, so no later call could arm it, and a stalled load left
+  the server in intermission until an admin `map` or the nightly restart. The
+  watchdog now stands down (`GENERAL_WATCHDOG_SKIPPED`, releasing the arm latch) only
+  if a match went live after it was armed; a ready-up typed during a stuck
+  intermission does not stop the reload. `plugin_end` removes it.
+
+### Changed
+
+- `update_server_hostname` sets the `hostname` cvar instead of `server_cmd` plus
+  `server_exec()`. It runs inside the changelevel hooks, where `server_exec()` also
+  ran anything else queued that frame.
+
+### Tests
+
+- `tests/config_parse/test_score_base_and_watchdogs.py`: the regulation final run
+  through `_pawn_sim` with a verified, failed and underflowing restore; every
+  changelevel exit run through the hook in `_pawn_sim`, and the watchdog's stand-down.
+  `_pawn_sim` now evaluates `|`, `&` and `~`.
+
 ## [0.10.194] - 2026-12-05
 
 ### Fixed
