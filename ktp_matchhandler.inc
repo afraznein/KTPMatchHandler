@@ -15,7 +15,9 @@ forward ktp_match_start(const matchId[], const map[], MatchType:matchType, half)
 // Side-to-team map, delivered before the matching ktp_match_start. matchType is a string here.
 forward ktp_match_side_map(const matchId[], const map[], const matchType[], half, alliesSlot, axisSlot);
 
-// Fires once at first-half end, before the changelevel.
+// A period that ends without ending the match, before the changelevel: the first
+// half (half 1) and each OT round that ends still tied (101+). Scores are that
+// period's own, in team order. A tied regulation ends with ktp_match_end instead.
 forward ktp_half_end(const matchId[], const map[], MatchType:matchType, half, team1Score, team2Score);
 
 // A match that finished (regulation or OT). Stats consumers treat it as a result.

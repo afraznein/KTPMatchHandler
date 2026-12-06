@@ -10,6 +10,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.198] - 2026-12-05
+
+### Fixed
+
+- **An OT round that ends still tied fires `ktp_half_end`.** It was the only period
+  that ended without ending the match and fired no forward, so consumers never closed
+  it at its end. KTPCvarChecker's last partial net slice was printed by the next
+  round's `prelive` flush, after the map load and the whole ready-up, and the round
+  got no `half_end` snapshot; `stats_logging` closed the round's capture context only
+  at the next round's `ktp_match_start`. `half` is the round's own (`101+`, the value its
+  `ktp_match_start` sent) and the scores are that round's, in team order. It fires
+  after the round's flush and `KTP_HALF_END` line, as the first half does. A tied
+  regulation is unchanged: it is a finished match and closes through `ktp_match_end`,
+  and `.ktpOT` starts the OT as a fresh match. The signature is unchanged.
+
+### Changed
+
+- `ktp_matchhandler.inc`: the `ktp_half_end` comment says when it fires. Consumer
+  repos that vendor the include need their copy refreshed (KTPCvarChecker's
+  `compile.sh` refuses a mismatch).
+
+### Tests
+
+- `tests/config_parse/test_half_end_forward.py`: the still-tied branch run through
+  `_pawn_sim` (half number, round score, order after the flush, none at the round
+  limit), and source contracts that the match-ending exits fire no `ktp_half_end`.
+  `_pawn_sim` now parses a postfix `++`/`--` statement.
+
+---
+
 ## [0.10.197] - 2026-12-05
 
 ### Fixed

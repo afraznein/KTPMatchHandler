@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.197"
+#define PLUGIN_VERSION "0.10.198"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -554,7 +554,7 @@ new g_fwdMatchStart;    // ktp_match_start(matchId[], map[], matchType, half) - 
 new g_fwdMatchSideMap;  // ktp_match_side_map(matchId[], map[], matchType[], half, alliesSlot, axisSlot)
 new g_fwdMatchEnd;      // ktp_match_end(matchId[], map[], matchType, team1Score, team2Score)
 new g_fwdMatchAborted;  // ktp_match_aborted(matchId[], map[], matchType, reason[]) - closes with no result: 2nd-half .cancel, .forcereset, abandon on map change
-new g_fwdHalfEnd;       // ktp_half_end(matchId[], map[], matchType, half, team1Score, team2Score) - fires at 1st-half end (pre-changelevel)
+new g_fwdHalfEnd;       // ktp_half_end(matchId[], map[], matchType, half, team1Score, team2Score) - a period that ends without ending the match (pre-changelevel)
 
 // ---------- Team Names (customizable) ----------
 new g_teamName[3][32] = {"", "Allies", "Axis"};  // [1]=Current Allies name, [2]=Current Axis name
@@ -1412,6 +1412,12 @@ stock bool:process_ot_round_end_changelevel() {
         log_message("KTP_HALF_END (matchid ^"%s^") (map ^"%s^") (half ^"OT%d^") (event_epoch ^"%d^")",
                     g_matchId, g_matchMap, g_otRound, get_systime());
 
+        // Before g_otRound moves: half must be the value this round's ktp_match_start sent.
+        {
+            new ret;
+            ExecuteForward(g_fwdHalfEnd, ret, g_matchId, g_matchMap, g_matchType, g_currentHalf, team1RoundScore, team2RoundScore);
+        }
+
         g_otRound++;
         g_otTeam1StartsAs = (g_otTeam1StartsAs == 1) ? 2 : 1;  // Swap sides
 
@@ -1530,10 +1536,8 @@ stock handle_first_half_end() {
     // Save first half scores
     save_first_half_scores();
 
-    // Fire ktp_half_end forward for external plugins (KTPHudObserver, etc.). Fires
-    // here (pre-changelevel, gameplay just ended) so consumers can snapshot 1st-half
-    // state before the map change wipes context. half=1; scores are the just-saved
-    // 1st-half totals (team1=Allies, team2=Axis in the 1st half).
+    // Pre-changelevel, so consumers can snapshot the half before the map change
+    // wipes context. Scores are the 1st half's (team1=Allies, team2=Axis here).
     {
         new ret;
         ExecuteForward(g_fwdHalfEnd, ret, g_matchId, g_matchMap, g_matchType, 1, g_firstHalfScore[1], g_firstHalfScore[2]);
@@ -6384,10 +6388,8 @@ public plugin_init() {
     g_fwdMatchEnd = CreateMultiForward("ktp_match_end", ET_IGNORE, FP_STRING, FP_STRING, FP_CELL, FP_CELL, FP_CELL);
     // A separate forward, not ktp_match_end: stats consumers treat that one as a finished match.
     g_fwdMatchAborted = CreateMultiForward("ktp_match_aborted", ET_IGNORE, FP_STRING, FP_STRING, FP_CELL, FP_STRING);
-    // ktp_half_end(matchId[], map[], matchType, half, team1Score, team2Score) — fires once at
-    // 1st-half end (in handle_first_half_end, before the changelevel) so HUD/stats consumers get
-    // an authoritative half-1-end signal. The log-line path (KTP_HALF_END) does not reach AMXX
-    // plugin_log in extension mode, so a forward is the only reliable signal — mirrors match start/end.
+    // ktp_half_end: the 1st half and every still-tied OT round, before the changelevel. The
+    // KTP_HALF_END log line does not reach AMXX plugin_log in extension mode, so this is the only signal.
     g_fwdHalfEnd = CreateMultiForward("ktp_half_end", ET_IGNORE, FP_STRING, FP_STRING, FP_CELL, FP_CELL, FP_CELL, FP_CELL);
 
     new tmpCnt[8];
