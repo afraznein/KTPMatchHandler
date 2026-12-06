@@ -12,8 +12,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.10.198] - 2026-12-05
 
-0.10.197 is taken by an open change (curl request cleanup).
-
 ### Fixed
 
 - **An OT round that ends still tied fires `ktp_half_end`.** It was the only period
@@ -39,6 +37,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `_pawn_sim` (half number, round score, order after the flush, none at the round
   limit), and source contracts that the match-ending exits fire no `ktp_half_end`.
   `_pawn_sim` now parses a postfix `++`/`--` statement.
+
+---
+
+## [0.10.197] - 2026-12-05
+
+### Fixed
+
+- **A curl request that did not start leaked its handle.** Since amxxcurl 1.3.19-ktp
+  `curl_easy_perform` returns non-zero when the transfer did not start, and the
+  completion callback, the only place each handle is freed, then never runs. None
+  of the 13 call sites (eight AC, five Discord) read the return. Each now keeps it
+  and hands a non-zero one to `ktp_curl_not_started()`, which logs
+  `event=CURL_NOT_STARTED callback=<name> perform=<code>` and frees the handle.
+  The AC arm marks its players as armed only for a request that went out, so a
+  refused arm cannot later get them nudged as if the API had been told about them. On amxxcurl before 1.3.19
+  `curl_easy_perform` always returns 0, so nothing changes there.
+
+### Tests
+
+- `tests/config_parse/test_curl_perform_not_started.py`: the helper frees the
+  handle, every `curl_easy_perform` keeps and checks its return with the matching
+  callback name, the arm marks seen only on a sent request, and four mutations of
+  those shapes are rejected.
 
 ---
 

@@ -94,7 +94,8 @@ stock send_discord_message(const message[]) {
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
 
         log_ktp("event=DISCORD_CURL_SEND url='%s' channel='%s'", g_discordRelayUrl, g_discordChannelIdBuf);
-        curl_easy_perform(curl, "discord_callback");
+        new performRc = curl_easy_perform(curl, "discord_callback");
+        if (performRc != 0) ktp_curl_not_started(curl, "discord_callback", performRc);
     } else {
         log_ktp("event=DISCORD_ERROR reason='curl_init_failed'");
     }
@@ -160,7 +161,8 @@ stock send_discord_simple_embed_to(const channelId[], const title[], const descr
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
 
         log_ktp("event=DISCORD_EMBED_SIMPLE_SEND title='%s'", title);
-        curl_easy_perform(curl, "discord_callback");
+        new performRc = curl_easy_perform(curl, "discord_callback");
+        if (performRc != 0) ktp_curl_not_started(curl, "discord_callback", performRc);
     }
 #endif
 }
@@ -216,7 +218,8 @@ stock send_discord_embed_raw(const payload[]) {
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
 
         log_ktp("event=DISCORD_EMBED_SEND");
-        curl_easy_perform(curl, "discord_callback");
+        new performRc = curl_easy_perform(curl, "discord_callback");
+        if (performRc != 0) ktp_curl_not_started(curl, "discord_callback", performRc);
     }
 #endif
 }
@@ -753,7 +756,8 @@ stock send_match_embed_create(const status[], team1Side) {
         copy(g_discordEmbedReqMatchId, charsmax(g_discordEmbedReqMatchId), g_matchId);
 
         log_ktp("event=DISCORD_MATCH_EMBED_CREATE");
-        curl_easy_perform(curl, "discord_embed_callback");
+        new performRc = curl_easy_perform(curl, "discord_embed_callback");
+        if (performRc != 0) ktp_curl_not_started(curl, "discord_embed_callback", performRc);
     }
 
     // Save roster for 2nd half comparison
@@ -843,7 +847,8 @@ stock send_match_embed_update(const status[]) {
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5);
 
         log_ktp("event=DISCORD_MATCH_EMBED_UPDATE status='%s' msg_id=%s", status, g_discordMatchMsgId);
-        curl_easy_perform(curl, "discord_callback");
+        new performRc = curl_easy_perform(curl, "discord_callback");
+        if (performRc != 0) ktp_curl_not_started(curl, "discord_callback", performRc);
     }
 }
 
