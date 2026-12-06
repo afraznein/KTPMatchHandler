@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.196"
+#define PLUGIN_VERSION "0.10.197"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -2995,6 +2995,12 @@ stock ktp_curl_tls(CURL:curl) {
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2);
 }
+
+// A non-zero curl_easy_perform did not start the transfer, so the callback that frees the handle never runs.
+stock ktp_curl_not_started(CURL:curl, const callback[], rc) {
+    log_ktp("event=CURL_NOT_STARTED callback=%s perform=%d", callback, rc);
+    curl_easy_cleanup(curl);
+}
 #endif
 
 // Discord notifications, embeds, roster tracking, config loading
@@ -3235,7 +3241,8 @@ stock send_ac_match_announce(const matchId[]) {
 
     log_ktp("event=AC_MATCH_ANNOUNCE_SEND match_id=%s endpoint=%s attempt=%d",
         matchId, g_acServerEndpoint, g_acAnnounceAttempts);
-    curl_easy_perform(curl, "ac_announce_callback");
+    new performRc = curl_easy_perform(curl, "ac_announce_callback");
+    if (performRc != 0) ktp_curl_not_started(curl, "ac_announce_callback", performRc);
 }
 
 // Re-announce carrier. Rides task_flush_weapon_timeline instead of owning a timer:
@@ -3807,7 +3814,8 @@ stock send_ac_roster_report(const matchId[]) {
     // body_bytes against body_max is the live check on the arithmetic above.
     log_ktp("event=AC_ROSTER_SEND match_id=%s on_teams=%d unsendable_ids=%d body_bytes=%d body_max=%d",
         matchId, g_acLiveNum, g_acLiveUnsendable, at, AC_LIVE_BODY_MAX);
-    curl_easy_perform(curl, "ac_roster_callback");
+    new performRc = curl_easy_perform(curl, "ac_roster_callback");
+    if (performRc != 0) ktp_curl_not_started(curl, "ac_roster_callback", performRc);
 }
 
 // ================= AC auto-start arm (official matches) =================
@@ -4022,8 +4030,9 @@ stock ac_arm_send(const phase[], const reason[]) {
         phase, reason, acMatchType, g_acArmNonce, g_acArmNum, g_acArmUnsendable, at, AC_ARM_BODY_MAX);
     // The nonce rides with the request, so the reply is logged against the episode it
     // armed rather than whichever one is current when it lands.
-    curl_easy_perform(curl, "ac_arm_callback", g_acArmNonce, sizeof(g_acArmNonce));
-    ac_arm_mark_seen(g_acArmLastSent);
+    new performRc = curl_easy_perform(curl, "ac_arm_callback", g_acArmNonce, sizeof(g_acArmNonce));
+    if (performRc != 0) ktp_curl_not_started(curl, "ac_arm_callback", performRc);
+    else ac_arm_mark_seen(g_acArmLastSent);
 }
 
 // Logs and lets go. The reply decides nothing on this side.
@@ -4128,7 +4137,8 @@ stock ac_nudge_read() {
     // read's sequence number and a reply to an older read is discarded.
     new seq[1];
     seq[0] = g_acNudgeSeq;
-    curl_easy_perform(curl, "ac_nudge_callback", seq, sizeof(seq));
+    new performRc = curl_easy_perform(curl, "ac_nudge_callback", seq, sizeof(seq));
+    if (performRc != 0) ktp_curl_not_started(curl, "ac_nudge_callback", performRc);
 }
 
 public ac_nudge_callback(CURL:curl, CURLcode:code, const data[]) {
@@ -4390,7 +4400,8 @@ stock ac_end_post() {
 
     log_ktp("event=AC_MATCH_END_SEND match_id=%s endpoint=%s attempt=%d",
         g_acEndMatchId, g_acServerEndpoint, g_acEndAttempts);
-    curl_easy_perform(curl, "ac_end_callback", g_acEndMatchId, sizeof(g_acEndMatchId));
+    new performRc = curl_easy_perform(curl, "ac_end_callback", g_acEndMatchId, sizeof(g_acEndMatchId));
+    if (performRc != 0) ktp_curl_not_started(curl, "ac_end_callback", performRc);
 }
 
 public ac_end_callback(CURL:curl, CURLcode:code, const data[]) {
@@ -4559,7 +4570,8 @@ stock send_ac_weapon_timeline_batch() {
         matchId, swEmitted, hitEmitted, g_swCount, g_hitCount,
         g_swCount - swEmitted, g_hitCount - hitEmitted, g_swDropped, g_hitDropped, pos);
 
-    curl_easy_perform(curl, "ac_callback");
+    new performRc = curl_easy_perform(curl, "ac_callback");
+    if (performRc != 0) ktp_curl_not_started(curl, "ac_callback", performRc);
 
     timeline_buffers_drain();
     // Counters may be zeroed only here — the SEND line above just reported them.
@@ -4699,7 +4711,8 @@ stock send_ac_aim_geometry_batch() {
             truncated, pos, buflen);
     }
 
-    curl_easy_perform(curl, "ac_callback");
+    new performRc = curl_easy_perform(curl, "ac_callback");
+    if (performRc != 0) ktp_curl_not_started(curl, "ac_callback", performRc);
 }
 
 // =============== Weapon-fire batch flush (miss denominator) ===============
@@ -4831,7 +4844,8 @@ stock send_ac_weapon_fire_batch() {
             matchId, shotsEmitted, truncShots, g_fireCount);
     }
 
-    curl_easy_perform(curl, "ac_callback");
+    new performRc = curl_easy_perform(curl, "ac_callback");
+    if (performRc != 0) ktp_curl_not_started(curl, "ac_callback", performRc);
 
     fire_batch_reset();
 }
