@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.201"
+#define PLUGIN_VERSION "0.10.202"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -7410,16 +7410,31 @@ stock finalize_abandoned_match(const mode[], const savedMap[]) {
         parse_scores(h2Buf, h2Allies, h2Axis);
         new cutHalf = (h2Buf[0] != EOS || g_currentHalf == 2) ? 2 : 1;
 
-        // Score so far. The 2nd-half DODX totals already include the restored
-        // 1st half, with team 1 on Axis.
+        // Score so far: _ktp_h2 carries the 1st half only where the restore took,
+        // so it is read against _ktp_h2b the same way the map-load finalize reads it.
         new soFar1 = firstHalf1, soFar2 = firstHalf2;
+        new bool:soFarKnown = true;
         if (h2Buf[0] != EOS) {
-            soFar1 = h2Axis;
-            soFar2 = h2Allies;
+            new baseBuf[16];
+            get_localinfo(LOCALINFO_REG_BASE, baseBuf, charsmax(baseBuf));
+            if (baseBuf[0] == EOS) {
+                soFarKnown = false;
+            } else {
+                new baseAllies = 0, baseAxis = 0, second[2];
+                parse_scores(baseBuf, baseAllies, baseAxis);
+                reg_second_half_from_saved(firstHalf1, firstHalf2, h2Allies, h2Axis, baseAllies, baseAxis, second);
+                soFar1 = firstHalf1 + second[0];
+                soFar2 = firstHalf2 + second[1];
+            }
         }
 
-        log_ktp("event=MATCH_ABANDONED_DETECTED match_id=%s mode=%s map=%s half=%d half1=%d-%d score_so_far=%d-%d team1=%s team2=%s",
-                g_matchId, mode, savedMap, cutHalf, firstHalf1, firstHalf2, soFar1, soFar2, team1Name, team2Name);
+        if (soFarKnown) {
+            log_ktp("event=MATCH_ABANDONED_DETECTED match_id=%s mode=%s map=%s half=%d half1=%d-%d score_so_far=%d-%d team1=%s team2=%s",
+                    g_matchId, mode, savedMap, cutHalf, firstHalf1, firstHalf2, soFar1, soFar2, team1Name, team2Name);
+        } else {
+            log_ktp("event=MATCH_ABANDONED_DETECTED match_id=%s mode=%s map=%s half=%d half1=%d-%d score_so_far=unverified reason=reg_base_missing h2_dodx=%d-%d team1=%s team2=%s",
+                    g_matchId, mode, savedMap, cutHalf, firstHalf1, firstHalf2, h2Allies, h2Axis, team1Name, team2Name);
+        }
 
         new halfStatus[24];
         formatex(halfStatus, charsmax(halfStatus), "abandoned_%s_half", cutHalf == 2 ? "2nd" : "1st");
@@ -7430,10 +7445,16 @@ stock finalize_abandoned_match(const mode[], const savedMap[]) {
             copy(g_discordMatchMsgId, charsmax(g_discordMatchMsgId), discordMsgId);
             copy(g_discordMatchChannelId, charsmax(g_discordMatchChannelId), discordChannelId);
 
-            new abandonedStatus[128];
-            formatex(abandonedStatus, charsmax(abandonedStatus),
-                    "MATCH ABANDONED in the %s half - Score so far: %s %d - %d %s",
-                    cutHalf == 2 ? "2nd" : "1st", team1Name, soFar1, soFar2, team2Name);
+            new abandonedStatus[192];
+            if (soFarKnown) {
+                formatex(abandonedStatus, charsmax(abandonedStatus),
+                        "MATCH ABANDONED in the %s half - Score so far: %s %d - %d %s",
+                        cutHalf == 2 ? "2nd" : "1st", team1Name, soFar1, soFar2, team2Name);
+            } else {
+                formatex(abandonedStatus, charsmax(abandonedStatus),
+                        "MATCH ABANDONED in the %s half - score so far not verified (1st half: %s %d - %d %s)",
+                        cutHalf == 2 ? "2nd" : "1st", team1Name, firstHalf1, firstHalf2, team2Name);
+            }
             send_match_embed_update(abandonedStatus);
         }
         #endif

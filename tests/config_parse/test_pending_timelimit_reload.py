@@ -145,10 +145,35 @@ def test_the_cut_half_is_the_second_when_h2_scores_exist_or_the_half_was_two() -
     assert '"abandoned_%s_half", cutHalf == 2 ? "2nd" : "1st"' in block
 
 
-def test_the_score_so_far_maps_second_half_totals_to_team_identity() -> None:
+def test_the_score_so_far_reads_the_saved_scoreboard_against_its_base() -> None:
+    # Same arithmetic as the map-load finalize: _ktp_h2 carries the 1st half only
+    # where the restore took, so the raw value is never the running total.
     block = _code(_regulation_abandon())
     assert "new soFar1 = firstHalf1, soFar2 = firstHalf2;" in block
-    assert re.search(r"if \(h2Buf\[0\] != EOS\) \{\s*soFar1 = h2Axis;\s*soFar2 = h2Allies;", block)
+    assert "get_localinfo(LOCALINFO_REG_BASE, baseBuf, charsmax(baseBuf));" in block
+    assert "reg_second_half_from_saved(firstHalf1, firstHalf2, h2Allies, h2Axis, baseAllies, baseAxis, second);" in block
+    assert re.search(r"soFar1 = firstHalf1 \+ second\[0\];\s*soFar2 = firstHalf2 \+ second\[1\];", block)
+    assert "soFar1 = h2Axis" not in block and "soFar2 = h2Allies" not in block
+
+
+def test_a_missing_base_shows_no_running_score() -> None:
+    block = _code(_regulation_abandon())
+    missing = block[block.index("if (baseBuf[0] == EOS) {"):block.index("} else {", block.index("if (baseBuf[0] == EOS) {"))]
+    assert "soFarKnown = false;" in missing
+    assert "soFar1" not in missing and "soFar2" not in missing
+    log_unverified = block[block.index("if (soFarKnown) {"):block.index("ktp_match_teardown_notify(")]
+    assert "score_so_far=unverified reason=reg_base_missing" in log_unverified
+    discord = block[block.index("new abandonedStatus[192];"):block.index("send_match_embed_update(abandonedStatus);")]
+    unverified = discord[discord.index("} else {"):]
+    assert "score so far not verified (1st half: %s %d - %d %s)" in unverified
+    assert "soFar1" not in unverified and "soFar2" not in unverified
+    # The close is the same either way.
+    assert block.count('fire_match_aborted(g_matchId, savedMap, "abandoned_regulation");') == 1
+
+
+def test_the_running_score_is_never_computed_before_the_base_is_checked() -> None:
+    block = _code(_regulation_abandon())
+    assert block.index("if (baseBuf[0] == EOS) {") < block.index("reg_second_half_from_saved(")
 
 
 def test_the_discord_status_matches_the_ot_wording() -> None:
