@@ -10,6 +10,59 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.199] - 2026-12-09
+
+### Added
+
+- **Match server reservations.** A league match booked on the site reserves its server
+  from one hour before the booked hold to the hold's end, and pickups are gated inside
+  that block: `.12man` is refused, and `.scrim` starts only if a player on Allies or
+  Axis is on one of the active blocks' allowed SteamID lists (rosters plus approved
+  ringers, as the site sends them). `.draft` is allowed by operator ruling, and the
+  password-gated types are untouched. The check runs at the command, at menu
+  selection and again at first-half go-live; a refusal at go-live backs the pending
+  phase out through the same teardown `.cancel` uses. A continuation half is never
+  gated, so a pickup that went live before the block finishes; it gets chat warnings
+  at block start and 30/15/5 minutes before kickoff, and one Discord admin post if it
+  is still running at kickoff. Nothing ends a live match.
+- The feed: `GET <feed_url>?server=<ip:port>` every 3 minutes (random first offset)
+  with header `x-internal-server-blocks`, configured by the optional
+  `configs/reservations.ini` (`feed_url`, `feed_secret`; absent = off). A body is
+  accepted only whole (`KTPBLOCKS 1` header, `generated`, `end`) and replaces the
+  list; anything else keeps the previous list. The last good answer is cached in
+  `<datadir>/ktp_resv_cache.txt` and reloaded after a restart. With the site
+  unreachable the list is enforced for `ktp_resv_cache_max_age` (43200 s), then
+  pickups are allowed and one admin alert is posted per outage.
+- `ktp_resv_mode`: 0 off, 1 audit (default: log `RESV_WOULD_REFUSE` and post it to
+  the admin channel, refuse nothing, no player-facing change), 2 enforce.
+- Admin override: `ktp_resv_override [off]` (rcon/console) and `.resvoverride [off]`
+  (ADMIN_RCON) lift the block on this server until the active block ends; logged as
+  `RESV_OVERRIDE` and posted to Discord. `.reserved` prints the current or next
+  block; rcon `ktp_resv_status` prints the full state.
+- Log events: `RESV_FETCH_OK`, `RESV_FETCH_FAILED`, `RESV_BODY_REJECTED`,
+  `RESV_REFUSED`, `RESV_WOULD_REFUSE`, `RESV_SCRIM_ALLOWED`, `RESV_GOLIVE_CANCELLED`,
+  `RESV_OVERRIDE`, `RESV_OVERRIDE_ALLOWED`, `RESV_OVERRUN_WARN`,
+  `RESV_OVERRUN_AT_KICKOFF`, `RESV_LEAD_NOTICE`, `RESV_STALE_FAIL_OPEN`.
+- Test mode: `amx_ktp_test_resv_load <file in datadir>` and
+  `amx_ktp_test_resv_now <epoch|0>` for a Tier-2 scenario.
+- `documents/reservations.ini.example`.
+
+### Changed
+
+- The pending-phase branch of `.cancel` now tears down through
+  `pending_setup_teardown()`, shared with the reservation go-live refusal. Same
+  steps; the `PENDING_CANCEL` log line and announce now come before the reset.
+- No forward was added or renamed; KTPHLTVRecorder needs no rebuild.
+
+### Tests
+
+- `tests/config_parse/test_reservations.py`: the decision core, block window, cache
+  age, override expiry and warning stages run through `_pawn_sim`; call-site order,
+  go-live scoping, the shared teardown and the parser/callback rules as source
+  contracts. `test_curl_perform_not_started.py` now also covers the new include.
+
+---
+
 ## [0.10.198] - 2026-12-05
 
 ### Fixed

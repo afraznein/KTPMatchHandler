@@ -1,6 +1,6 @@
 # KTP Match Handler
 
-**Version 0.10.198** - Advanced competitive match management system for Day of Defeat servers
+**Version 0.10.199** - Advanced competitive match management system for Day of Defeat servers
 
 A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-powered pause controls with real-time HUD updates, Discord integration, HLStatsX stats integration, match type differentiation, half tracking with context persistence, and comprehensive logging capabilities.
 
@@ -544,6 +544,26 @@ Same for `_scrim` and `_draft`/`.draftOT`. Only `discord_channel_id_default`
 
 **Setup:** the template is [`documents/discord.ini.example`](documents/discord.ini.example); the relay itself is [KTPDiscordRelay](https://github.com/afraznein/KTPDiscordRelay).
 
+### Match Server Reservations (`reservations.ini`, v0.10.199+)
+
+A league match booked on ktpleague.gg reserves its server from one hour before the
+booked hold to the hold's end. Inside that block `.12man` is refused and `.scrim`
+needs a rostered player or approved ringer from either booked team on Allies or Axis
+(checked at the command, the menu and again at first-half go-live). `.draft`,
+`.ktp`, `.ktpOT` and `.draftOT` are unaffected. A pickup already live when a block
+starts finishes, with chat warnings at block start and 30/15/5 minutes before kickoff.
+
+The plugin polls `feed_url?server=<ip:port>` every 3 minutes with the
+`x-internal-server-blocks` header and caches the last good answer in
+`<datadir>/ktp_resv_cache.txt`. If the site stays unreachable the cache is enforced
+for `ktp_resv_cache_max_age` seconds, then pickups are allowed and one admin alert is
+posted. Template: [`documents/reservations.ini.example`](documents/reservations.ini.example).
+No file means the feature is off.
+
+Commands: `.reserved` (current or next block), `.resvoverride [off]` / rcon
+`ktp_resv_override [off]` (ADMIN_RCON: lift the block on this server until it ends,
+logged and posted to Discord), rcon `ktp_resv_status`.
+
 ### All CVARs
 
 ```
@@ -577,6 +597,13 @@ ktp_match_competitive "0"             // 1 = competitive (.ktp/.ktpOT), 0 = casu
                                       // Set by the plugin, read by KTPCvarChecker
                                       // to pick its enforcement tier — a cross-plugin
                                       // contract, not an operator knob.
+
+// ===== Match Server Reservations =====
+ktp_resv_mode "1"                     // 0 off, 1 audit (log + Discord what WOULD be
+                                      // refused, refuse nothing), 2 enforce. Fleet
+                                      // value lives in the distributed dodserver.cfg
+ktp_resv_cache_max_age "43200"        // Seconds the last good feed answer is enforced
+                                      // with the site unreachable; then fail open + one alert
 
 // ===== Anti-Cheat Integration =====
 ktp_ac_baseline_mode "0"              // 1 = solo spray-baseline capture; weapon-timeline
@@ -848,7 +875,7 @@ For support and questions, please open an issue on GitHub.
 
 ## Status
 
-- **Current Version**: v0.10.198
+- **Current Version**: v0.10.199
 - **Status**: Production on KTP-ReHLDS extension mode. The version above is this tree's; which
   build the fleet runs is recorded by md5 outside this repo, not here
 - **Runs On**: KTP-ReHLDS + KTP-ReAPI + KTPAMXX (extension mode, no Metamod)
@@ -860,7 +887,7 @@ For support and questions, please open an issue on GitHub.
 
 ```
 ╔════════════════════════════════════════════════════════════╗
-║             KTP MATCH HANDLER v0.10.198                    ║
+║             KTP MATCH HANDLER v0.10.199                    ║
 ║              Quick Command Reference                       ║
 ╠════════════════════════════════════════════════════════════╣
 ║  MATCH CONTROL                                             ║
@@ -898,4 +925,4 @@ For support and questions, please open an issue on GitHub.
 
 ---
 
-**KTP Match Handler v0.10.198** - Making competitive Day of Defeat matches better, one pause at a time.
+**KTP Match Handler v0.10.199** - Making competitive Day of Defeat matches better, one pause at a time.

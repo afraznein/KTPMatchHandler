@@ -355,6 +355,22 @@ data. It parses into the shared
 `g_acRosterBody`, which is safe only because each callback fills and parses it in one
 synchronous call.
 
+## Match server reservations (0.10.199+)
+
+`ktp_matchhandler_resv.inc`, included at the END of the .sma (so every global is in
+scope; the .sma calls into it only through untagged functions).
+- One decision, `resv_gate(id, type, phase)`, at the command, the menu and first-half
+  go-live. Only `.12man` and `.scrim` are gated; `.draft` is allowed by operator ruling
+  (2026-12-09). A continuation half is never gated.
+- The feed format is assumed in `resv_parse_line` / `resv_parse` only. A body without
+  the `KTPBLOCKS 1` header, `generated` or `end` is rejected whole and the previous list
+  stays: an error page must never read as "nothing reserved".
+- Freshness is the SITE clock (`generated`) against `ktp_resv_cache_max_age`; past it
+  the server fails open and posts one alert. A host clock far behind the site's is
+  also untrusted.
+- `ktp_resv_mode 1` (audit) changes nothing a player sees; it logs `RESV_WOULD_REFUSE`
+  and posts to the admin channel, debounced per block and type.
+
 ## Score Restoration
 
 - Direct `dodx_set_team_score()` can crash if called during map changes
