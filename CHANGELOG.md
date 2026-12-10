@@ -10,6 +10,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.202] - 2026-12-10
+
+### Fixed
+
+- **The "score so far" for an abandoned regulation half no longer reads `_ktp_h2` raw.**
+  When a live 2nd half is cut off by a map change, `finalize_abandoned_match` reported
+  `_ktp_h2` (the saved scoreboard) as the running total, the same blind spot 0.10.201
+  closed for the completed-half finalize: it is right only if the 1st-half restore took.
+  The total is now 1st half plus (saved scoreboard minus `_ktp_h2b`), per side, through the
+  same `reg_second_half_from_saved` helper, so `REG_SCORE_BASE_UNSET source=saved` and
+  `REG_SCORE_UNDERFLOW source=saved` are logged here too.
+- **If `_ktp_h2b` is missing, no running score is shown.** `MATCH_ABANDONED_DETECTED` logs
+  `score_so_far=unverified reason=reg_base_missing` with the raw saved scores, and the
+  Discord embed reads "score so far not verified" with the 1st-half score only. The close
+  itself is unchanged (`ktp_match_aborted` reason `abandoned_regulation`).
+
 ## [0.10.201] - 2026-12-10
 
 ### Fixed
