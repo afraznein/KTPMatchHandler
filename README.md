@@ -1,6 +1,6 @@
 # KTP Match Handler
 
-**Version 0.10.200** - Advanced competitive match management system for Day of Defeat servers
+**Version 0.10.201** - Advanced competitive match management system for Day of Defeat servers
 
 A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-powered pause controls with real-time HUD updates, Discord integration, HLStatsX stats integration, match type differentiation, half tracking with context persistence, and comprehensive logging capabilities.
 
@@ -886,7 +886,7 @@ For support and questions, please open an issue on GitHub.
 
 ## Status
 
-- **Current Version**: v0.10.200
+- **Current Version**: v0.10.201
 - **Status**: Production on KTP-ReHLDS extension mode. The version above is this tree's; which
   build the fleet runs is recorded by md5 outside this repo, not here
 - **Runs On**: KTP-ReHLDS + KTP-ReAPI + KTPAMXX (extension mode, no Metamod)
@@ -898,7 +898,7 @@ For support and questions, please open an issue on GitHub.
 
 ```
 ╔════════════════════════════════════════════════════════════╗
-║             KTP MATCH HANDLER v0.10.200                    ║
+║             KTP MATCH HANDLER v0.10.201                    ║
 ║              Quick Command Reference                       ║
 ╠════════════════════════════════════════════════════════════╣
 ║  MATCH CONTROL                                             ║
@@ -936,4 +936,4 @@ For support and questions, please open an issue on GitHub.
 
 ---
 
-**KTP Match Handler v0.10.200** - Making competitive Day of Defeat matches better, one pause at a time.
+**KTP Match Handler v0.10.201** - Making competitive Day of Defeat matches better, one pause at a time.

@@ -46,6 +46,7 @@ def test_fired_from_exactly_the_ruled_exits() -> None:
         'fire_match_aborted(g_matchId, savedMatchMap, "abandoned_pending");',
         'fire_match_aborted(g_matchId, savedMap, "abandoned_regulation");',
         'fire_match_aborted(g_matchId, savedMap, "abandoned_ot");',
+        'fire_match_aborted(g_matchId, g_currentMap, "score_unverified");',
         'fire_match_aborted(savedMatchId, g_currentMap, "secondhalf_cancel");',
         'fire_match_aborted(g_matchId, g_currentMap, "forcereset");',
         'fire_match_aborted(g_matchId, g_matchMap, "abandoned", abandonedType[0] ? str_to_num(abandonedType) : -1);',
