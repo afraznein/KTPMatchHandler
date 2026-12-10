@@ -1,0 +1,20 @@
+; ==========================================
+; KTP Match Handler - Match server reservations
+; ==========================================
+;
+; Copy to <configsdir>/reservations.ini (mode 600). Absent file = feature off.
+;
+; The plugin polls the site every 3 minutes for this server's reservation
+; blocks (an hour before a booked match through its end) and caches the last
+; good answer in <datadir>/ktp_resv_cache.txt. Behaviour is set by the cvar
+; ktp_resv_mode (0 off, 1 audit: log only, 2 enforce), not by this file.
+;
+; Never commit the real secret. A value containing PLACEHOLDER is ignored.
+; ==========================================
+
+; The site route. The plugin appends ?server=<ip:port>.
+feed_url=https://ktpleague.gg/api/internal/servers/blocks
+
+; Sent as the x-internal-server-blocks header. Same value as the site's
+; INTERNAL_SERVER_BLOCKS_SECRET.
+feed_secret=__PLACEHOLDER__

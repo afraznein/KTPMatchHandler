@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.198"
+#define PLUGIN_VERSION "0.10.199"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -6732,6 +6732,8 @@ public plugin_init() {
     // Start idle command hint (repeating chat message when no match active)
     set_task(IDLE_HINT_INTERVAL, "task_idle_hint", g_taskIdleHintId, _, _, "b");
 
+    resv_register();
+
 #if defined KTP_TEST_MODE
     // ===== Test-mode RCON commands (KTP_TEST_MODE only — production no-op) =====
     // Drives the match-flow state machine directly (no fake clients, no
@@ -6804,7 +6806,8 @@ public task_idle_hint() {
     if (num == 0)
         return;
 
-    client_print(0, print_chat, "[KTP] Match types: .ktp (official) | .12man (pickup) | .draft | .scrim | .practice");
+    if (!resv_idle_hint())
+        client_print(0, print_chat, "[KTP] Match types: .ktp (official) | .12man (pickup) | .draft | .scrim | .practice");
     client_print(0, print_chat, "[KTP] Type .commands for full command list");
 }
 
@@ -6865,6 +6868,9 @@ public plugin_cfg() {
         set_task(AC_END_RETRY_DELAY, "task_ac_end_retry", g_taskAcEndRetryId);
     }
     #endif
+
+    // Match server reservations: after the endpoint above, which the feed is keyed on.
+    resv_plugin_cfg();
 
     // KTP: Runtime check for DODX HLStatsX natives
     // These natives may not exist in older DODX builds
@@ -7923,6 +7929,7 @@ stock classify_disconnect(bool:dropped, const reason[], dest[], maxlen) {
 stock on_client_left(id, bool:dropped, const reason[]) {
     if (id >= 1 && id <= MAX_PLAYERS) {
         g_ready[id] = false;
+        resv_on_client_left(id);
 
         // Unmap the fire-batch slot so the next occupant resolves a fresh
         // roster entry instead of inheriting this player's shot attribution.
@@ -8056,6 +8063,7 @@ public client_putinserver(id) {
 
     // Delayed version and status announcement (5 seconds)
     set_task(5.0, "fn_version_display", id);
+    resv_on_putinserver(id);
 
     // Score restore is NOT triggered here anymore — at client_putinserver time
     // the player is still on team 0 (team picker menu), so the same-team gate
@@ -9444,6 +9452,7 @@ public cmd_start_scrim(id) {
         client_print(id, print_chat, "[KTP] Cannot start - match already in progress or pending.");
         return PLUGIN_HANDLED;
     }
+    if (!resv_gate(id, MATCH_TYPE_SCRIM, "command")) return PLUGIN_HANDLED;
 
     new menu = menu_create("Scrim Duration", "menu_scrim_duration_handler");
     menu_additem(menu, "20 minutes (standard)", "20");
@@ -9468,6 +9477,11 @@ public menu_scrim_duration_handler(id, menu, item) {
     if (g_matchLive || g_preStartPending || g_matchPending) {
         menu_destroy(menu);
         client_print(id, print_chat, "[KTP] Cannot start - match already in progress or pending.");
+        return PLUGIN_HANDLED;
+    }
+    // A reservation can begin, or the booked player leave a team, while the menu is open.
+    if (!resv_gate(id, MATCH_TYPE_SCRIM, "menu")) {
+        menu_destroy(menu);
         return PLUGIN_HANDLED;
     }
 
@@ -9495,6 +9509,7 @@ public cmd_start_12man(id) {
         client_print(id, print_chat, "[KTP] Cannot start - match already in progress or pending.");
         return PLUGIN_HANDLED;
     }
+    if (!resv_gate(id, MATCH_TYPE_12MAN, "command")) return PLUGIN_HANDLED;
 
     // Reset 1.3 Community state
     g_is13CommunityMatch = false;
@@ -9532,6 +9547,7 @@ public menu_12man_type_handler(id, menu, item) {
         client_print(id, print_chat, "[KTP] Cannot start - match already in progress or pending.");
         return PLUGIN_HANDLED;
     }
+    if (!resv_gate(id, MATCH_TYPE_12MAN, "menu")) return PLUGIN_HANDLED;
 
     if (equal(data, "13community")) {
         // Start the queue ID input flow
@@ -9731,6 +9747,10 @@ public menu_12man_duration_handler(id, menu, item) {
     if (g_matchLive || g_preStartPending || g_matchPending) {
         menu_destroy(menu);
         client_print(id, print_chat, "[KTP] Cannot start - match already in progress or pending.");
+        return PLUGIN_HANDLED;
+    }
+    if (!resv_gate(id, MATCH_TYPE_12MAN, "menu")) {
+        menu_destroy(menu);
         return PLUGIN_HANDLED;
     }
 
@@ -10162,11 +10182,22 @@ public cmd_cancel(id) {
         send_discord_admin_embed("<:KTP:1002382703020212245> Match Setup Cancelled", discordDesc, DISCORD_COLOR_ORANGE);
     }
 
+    // OPTIMIZED: Use cached map name instead of get_mapname()
+    log_ktp("event=PENDING_CANCEL by='%s' steamid=%s ip=%s team=%s map=%s", name2, safe_sid(sid2), ip2[0]?ip2:"NA", team2, g_currentMap);
+    announce_all("Match pending cancelled by %s.", name2);
+
+    pending_setup_teardown("pending_cancel");
+    return PLUGIN_HANDLED;
+}
+
+// Back out of a first-half pending phase that never went live. Shared by .cancel and
+// the reservation go-live refusal so the two exits cannot drift.
+stock pending_setup_teardown(const reason[]) {
     g_matchPending = false;
     g_matchType = MATCH_TYPE_COMPETITIVE; // Reset to competitive for next match
     g_disableDiscord = false; // Re-enable Discord for next match (legacy)
     arrayset(g_ready, 0, sizeof g_ready);
-    disarm_ready_override("pending_cancel");
+    disarm_ready_override(reason);
     reset_team_names();
     clear_match_id();  // Clear 1.3 Community state (g_is13CommunityMatch, g_13QueueId, etc.)
     g_matchMap[0] = EOS;
@@ -10180,21 +10211,16 @@ public cmd_cancel(id) {
     g_techBudget[2] = 0;
     clear_pause_session_state();
 
-    // OPTIMIZED: Use cached map name instead of get_mapname()
-    log_ktp("event=PENDING_CANCEL by='%s' steamid=%s ip=%s team=%s map=%s", name2, safe_sid(sid2), ip2[0]?ip2:"NA", team2, g_currentMap);
-    announce_all("Match pending cancelled by %s.", name2);
-
     // Unpause if server happens to be paused (e.g., manual pause during pending)
     if (g_isPaused) {
         announce_all("Unpausing server...");
-        ktp_unpause_now("pending_cancel");
+        ktp_unpause_now(reason);
     }
 
     update_server_hostname();  // Reset hostname to base
     // Restart idle command hints (stopped at match start)
     remove_task(g_taskIdleHintId);
     set_task(IDLE_HINT_INTERVAL, "task_idle_hint", g_taskIdleHintId, _, _, "b");
-    return PLUGIN_HANDLED;
 }
 
 // ========== FORCE RESET COMMAND (Admin) ==========
@@ -11131,6 +11157,9 @@ public cmd_ready(id) {
             return PLUGIN_HANDLED;
         }
     }
+
+    // A pickup that reached ready-up before a reservation began must not go live inside it.
+    if (willStart && resv_golive_refused()) return PLUGIN_HANDLED;
 
     // Start match when both teams have enough ready players (or solo override)
     if (willStart) {
@@ -13038,3 +13067,6 @@ public cmd_test_get_localinfo(id) {
 }
 
 #endif // KTP_TEST_MODE
+
+// Match server reservations (pickup blocks around booked matches)
+#include "ktp_matchhandler_resv"

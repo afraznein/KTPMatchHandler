@@ -13,7 +13,8 @@ import re
 from .conftest import REPO_ROOT
 
 SOURCES = {p.name: p.read_text(encoding="utf-8") for p in
-           (REPO_ROOT / "KTPMatchHandler.sma", REPO_ROOT / "ktp_matchhandler_discord.inc")}
+           (REPO_ROOT / "KTPMatchHandler.sma", REPO_ROOT / "ktp_matchhandler_discord.inc",
+            REPO_ROOT / "ktp_matchhandler_resv.inc")}
 
 HELPER_RE = re.compile(r"stock\s+ktp_curl_not_started\s*\(\s*CURL\s*:\s*curl\s*,\s*const\s+callback\[\]\s*,\s*rc\s*\)\s*\{(.*?)\n\}", re.S)
 SITE_RE = re.compile(
