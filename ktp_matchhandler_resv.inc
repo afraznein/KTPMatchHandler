@@ -102,6 +102,9 @@ new bool:g_resvNoEndpointWarned = false;
 new g_resvOverrideUntil;
 new g_resvOverrideMid[RESV_MID_SIZE];
 
+new g_resvCacheSig;                  // content hash of the body last written to disk; 0 = none this process
+new bool:g_resvCacheSigSet = false;
+
 new g_resvAuditPostKey[RESV_MID_SIZE + 8];
 new g_resvAuditPostAt;
 
@@ -431,7 +434,9 @@ stock resv_audit_post(b, const typeName[], const phase[]) {
 // gated: a pickup that went live before the block finishes. Returns 1 when the start was
 // refused and the pending phase has been backed out.
 stock resv_golive_refused() {
-    if (g_secondHalfPending && equali(g_matchMap, g_currentMap)) return 0;
+    // Any 2nd-half pending is excluded, not only a same-map one: the teardown below only
+    // undoes a first half and would strand a continuation's state.
+    if (g_secondHalfPending) return 0;
     if (g_inOvertime) return 0;
     if (resv_gate(0, g_matchType, "golive")) return 0;
     log_ktp("event=RESV_GOLIVE_CANCELLED map=%s", g_currentMap);
@@ -685,7 +690,23 @@ stock resv_accept_body(const body[], const source[]) {
     return 1;
 }
 
+// Hash of a body without its generated line, which changes on every poll.
+stock resv_body_sig(const body[]) {
+    new h = 5381;
+    new bool:skip = false, bool:lineStart = true;
+    for (new i = 0; body[i]; i++) {
+        if (lineStart) skip = (equal(body[i], "generated ", 10) != 0);
+        lineStart = (body[i] == '^n');
+        if (!skip) h = h * 33 + body[i];
+    }
+    return h;
+}
+
+// Disk is written only when the reservations changed: a synchronous write on the game
+// thread every poll on every server is a stall risk for nothing.
 stock resv_write_cache(const body[]) {
+    new sig = resv_body_sig(body);
+    if (g_resvCacheSigSet && sig == g_resvCacheSig) return;
     new path[192];
     resv_cache_path(path, charsmax(path));
     new fp = fopen(path, "wt");
@@ -698,6 +719,8 @@ stock resv_write_cache(const body[]) {
     }
     fputs(fp, body);
     fclose(fp);
+    g_resvCacheSig = sig;
+    g_resvCacheSigSet = true;
 }
 
 // Reads a whole file into g_resvBody. Returns bytes read, or -1 when absent or too big.

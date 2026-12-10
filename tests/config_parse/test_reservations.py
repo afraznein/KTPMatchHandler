@@ -163,7 +163,7 @@ def test_go_live_gate_runs_before_the_live_flip_and_skips_continuations() -> Non
     assert ready.index(gate) < ready.index("g_matchLive       = true;")
     assert ready.index("GOLIVE_HELD_CVAR_BLOCKED") < ready.index(gate)
     refused = _body(INC, "stock resv_golive_refused() {")
-    assert "if (g_secondHalfPending && equali(g_matchMap, g_currentMap)) return 0;" in refused
+    assert "if (g_secondHalfPending) return 0;" in refused
     assert "if (g_inOvertime) return 0;" in refused
     assert refused.index("return 0;") < refused.index('resv_gate(0, g_matchType, "golive")')
     assert 'pending_setup_teardown("resv_golive_refused");' in refused
@@ -241,6 +241,13 @@ def test_failed_fetches_keep_the_list_and_only_a_site_answer_is_cached() -> None
     assert cb.count("resv_write_cache(") == 1
     assert cb.index('if (resv_accept_body(g_resvBody, "site")) {') < cb.index("resv_write_cache(")
     assert "if (bytes >= RESV_BODY_SIZE - 1) {" in cb
+
+
+def test_cache_is_rewritten_only_when_the_reservations_change() -> None:
+    write = _body(INC, "stock resv_write_cache(const body[]) {")
+    assert write.index("if (g_resvCacheSigSet && sig == g_resvCacheSig) return;") < write.index("fopen(")
+    sig = _body(INC, "stock resv_body_sig(const body[]) {")
+    assert '"generated "' in sig
 
 
 def test_poll_sends_the_secret_header_with_verified_tls() -> None:
