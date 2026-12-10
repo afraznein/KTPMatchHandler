@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.199"
+#define PLUGIN_VERSION "0.10.200"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -523,6 +523,8 @@ new const LOCALINFO_OT_STATE[]     = "_ktp_otst";     // "techA,techX,side" (OT 
 // Persistent roster keys (survives map changes)
 new const LOCALINFO_ROSTER1[]      = "_ktp_r1";       // Team 1 roster key prefix: _ktp_r1_<i> = "name|sid" (chunked; whole-team values blew the 127-byte info cap)
 new const LOCALINFO_ROSTER2[]      = "_ktp_r2";       // Team 2 roster key prefix: _ktp_r2_<i> = "name|sid"
+new const LOCALINFO_HANDOFF_IN[]  = "_ktp_hin";      // A 2nd half moved here: "<handoff id>|<claimed epoch>|<source label>"
+new const LOCALINFO_HALF_MINUTES[] = "_ktp_hmin";    // Half length a moved 2nd half carries (12man/scrim duration is otherwise a global)
 
 // ---------- Match ID System ----------
 new g_matchId[64];              // Unique match identifier (format: KTP-{timestamp}-{mapname})
@@ -6293,6 +6295,8 @@ public _native_is_match_active(plugin, params) {
     if (g_matchLive || g_matchPending || g_preStartPending) {
         return 1;
     }
+    // A moved 2nd half is about to change to its map.
+    if (handoff_loading()) return 1;
     return 0;
 }
 
@@ -6733,6 +6737,7 @@ public plugin_init() {
     set_task(IDLE_HINT_INTERVAL, "task_idle_hint", g_taskIdleHintId, _, _, "b");
 
     resv_register();
+    handoff_register();
 
 #if defined KTP_TEST_MODE
     // ===== Test-mode RCON commands (KTP_TEST_MODE only — production no-op) =====
@@ -6892,6 +6897,9 @@ public plugin_cfg() {
 
     // Check for persisted match context (2nd half continuation)
     restore_match_context_from_localinfo();
+
+    // After the restore: a moved 2nd half is recognised from what it just restored.
+    handoff_plugin_cfg();
 
     // Schedule delayed hostname refresh - server configs run AFTER plugin_cfg
     // so we need to wait for hostname cvar to be set by dodserver.cfg
@@ -7357,6 +7365,7 @@ stock reset_match_state_after_finalize(const reason[]) {
     g_matchMap[0] = EOS;
     clear_competitive_match_flags(reason);
     disarm_ready_override(reason);
+    handoff_reset();
 }
 
 // Close a match abandoned without plugin_end -- detected on the next map load,
@@ -7608,6 +7617,11 @@ stock clear_localinfo_match_context() {
     // partial save would otherwise leave a dead match's players readable.
     clear_roster_localinfo();
     set_localinfo(LOCALINFO_CAPTAINS, "");
+
+    // Relocation keys and state are match-scoped, and every exit reaches this function.
+    set_localinfo(LOCALINFO_HANDOFF_IN, "");
+    set_localinfo(LOCALINFO_HALF_MINUTES, "");
+    handoff_reset();
 }
 
 // Save match context to localinfo for 2nd half restoration
@@ -7930,6 +7944,7 @@ stock on_client_left(id, bool:dropped, const reason[]) {
     if (id >= 1 && id <= MAX_PLAYERS) {
         g_ready[id] = false;
         resv_on_client_left(id);
+        handoff_on_client_left(id);
 
         // Unmap the fire-batch slot so the next occupant resolves a fresh
         // roster entry instead of inheriting this player's shot attribution.
@@ -8064,6 +8079,7 @@ public client_putinserver(id) {
     // Delayed version and status announcement (5 seconds)
     set_task(5.0, "fn_version_display", id);
     resv_on_putinserver(id);
+    handoff_on_putinserver(id);
 
     // Score restore is NOT triggered here anymore — at client_putinserver time
     // the player is still on team 0 (team picker menu), so the same-team gate
@@ -10099,68 +10115,7 @@ public cmd_cancel(id) {
             send_discord_admin_embed("<:KTP:1002382703020212245> Match Cancelled", discordDesc, DISCORD_COLOR_RED);
         }
 
-        // Clear all match state
-        g_secondHalfPending = false;
-        g_matchPending = false;
-        g_currentHalf = 0;
-        g_inOvertime = false;
-        g_otRound = 0;
-        arrayset(g_ready, 0, sizeof g_ready);
-        disarm_ready_override("secondhalf_cancel");
-        remove_task(g_taskPendingHudId);
-        remove_task(g_taskUnreadyReminderId);
-
-        // Clear match identity (including 1.3 Community state)
-        clear_match_id();
-        g_matchMap[0] = EOS;
-
-        // Clear scores
-        reset_match_scores();
-        g_regulationScore[1] = 0;
-        g_regulationScore[2] = 0;
-
-        // Clear team names (both g_teamName[] and g_team1Name/g_team2Name)
-        reset_team_names();
-
-        // Clear captain tracking
-        g_halfCaptain1_name[0] = EOS;
-        g_halfCaptain1_sid[0] = EOS;
-        g_halfCaptain2_name[0] = EOS;
-        g_halfCaptain2_sid[0] = EOS;
-
-        // Clear pause/tech state
-        g_pauseCountTeam[1] = 0;
-        g_pauseCountTeam[2] = 0;
-        g_techBudget[1] = 0;
-        g_techBudget[2] = 0;
-        g_techPauseStartTime = 0;
-        g_techPauseFrozenTime = 0;
-
-        // Clear roster
-        clear_match_roster();
-
-        // Clear periodic save task
-        remove_task(g_taskScoreSaveId);
-
-        // Clear all localinfo persistence
-        clear_localinfo_match_context();
-
-        // Reset match type
-        g_matchType = MATCH_TYPE_COMPETITIVE;
-        g_disableDiscord = false;
-
-        // Unpause if paused, then clear the whole pause session — a pending
-        // .tech (or its still-running pre-pause countdown) must not survive
-        // the cancel
-        if (g_isPaused) {
-            ktp_unpause_now("secondhalf_cancel");
-        }
-        clear_pause_session_state();
-
-        update_server_hostname();
-        // Restart idle command hints (stopped at match start)
-        remove_task(g_taskIdleHintId);
-        set_task(IDLE_HINT_INTERVAL, "task_idle_hint", g_taskIdleHintId, _, _, "b");
+        h2_pending_state_clear("secondhalf_cancel");
 
         // Announce
         announce_all("*** MATCH CANCELLED by %s ***", name);
@@ -10188,6 +10143,72 @@ public cmd_cancel(id) {
 
     pending_setup_teardown("pending_cancel");
     return PLUGIN_HANDLED;
+}
+
+// The state clear for every exit that closes a pending 2nd half without end_match_cleanup:
+// .cancel and the relocation exits in ktp_matchhandler_handoff.inc. One body, so they cannot drift.
+stock h2_pending_state_clear(const reason[]) {
+    g_secondHalfPending = false;
+    g_matchPending = false;
+    g_currentHalf = 0;
+    g_inOvertime = false;
+    g_otRound = 0;
+    arrayset(g_ready, 0, sizeof g_ready);
+    disarm_ready_override(reason);
+    remove_task(g_taskPendingHudId);
+    remove_task(g_taskUnreadyReminderId);
+
+    // Clear match identity (including 1.3 Community state)
+    clear_match_id();
+    g_matchMap[0] = EOS;
+
+    // Clear scores
+    reset_match_scores();
+    g_regulationScore[1] = 0;
+    g_regulationScore[2] = 0;
+
+    // Clear team names (both g_teamName[] and g_team1Name/g_team2Name)
+    reset_team_names();
+
+    // Clear captain tracking
+    g_halfCaptain1_name[0] = EOS;
+    g_halfCaptain1_sid[0] = EOS;
+    g_halfCaptain2_name[0] = EOS;
+    g_halfCaptain2_sid[0] = EOS;
+
+    // Clear pause/tech state
+    g_pauseCountTeam[1] = 0;
+    g_pauseCountTeam[2] = 0;
+    g_techBudget[1] = 0;
+    g_techBudget[2] = 0;
+    g_techPauseStartTime = 0;
+    g_techPauseFrozenTime = 0;
+
+    // Clear roster
+    clear_match_roster();
+
+    // Clear periodic save task
+    remove_task(g_taskScoreSaveId);
+
+    // Clear all localinfo persistence
+    clear_localinfo_match_context();
+
+    // Reset match type
+    g_matchType = MATCH_TYPE_COMPETITIVE;
+    g_disableDiscord = false;
+
+    // Unpause if paused, then clear the whole pause session — a pending
+    // .tech (or its still-running pre-pause countdown) must not survive
+    // the cancel
+    if (g_isPaused) {
+        ktp_unpause_now(reason);
+    }
+    clear_pause_session_state();
+
+    update_server_hostname();
+    // Restart idle command hints (stopped at match start)
+    remove_task(g_taskIdleHintId);
+    set_task(IDLE_HINT_INTERVAL, "task_idle_hint", g_taskIdleHintId, _, _, "b");
 }
 
 // Back out of a first-half pending phase that never went live. Shared by .cancel and
@@ -11160,6 +11181,11 @@ public cmd_ready(id) {
 
     // A pickup that reached ready-up before a reservation began must not go live inside it.
     if (willStart && resv_golive_refused()) return PLUGIN_HANDLED;
+
+    // A pickup's 2nd half never starts on a server whose block is active: it moves or ends.
+    if (willStart && handoff_h2_refused()) return PLUGIN_HANDLED;
+    // A 2nd half moved here needs enough of the first half's players on each team.
+    if (willStart && handoff_roster_short()) return PLUGIN_HANDLED;
 
     // Start match when both teams have enough ready players (or solo override)
     if (willStart) {
@@ -13070,3 +13096,4 @@ public cmd_test_get_localinfo(id) {
 
 // Match server reservations (pickup blocks around booked matches)
 #include "ktp_matchhandler_resv"
+#include "ktp_matchhandler_handoff"

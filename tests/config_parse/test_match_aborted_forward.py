@@ -71,8 +71,9 @@ def _assert_after_teardown_before_clear(block: str, teardown: str, fire: str) ->
 
 
 def test_secondhalf_cancel_fires_after_close_and_before_identity_clear() -> None:
-    block = _between("// Handle second half pending - this is cancelling the entire match after first half", 'disarm_ready_override("secondhalf_cancel");')
-    block += _between('disarm_ready_override("secondhalf_cancel");', "reset_match_scores();")
+    block = _between("// Handle second half pending - this is cancelling the entire match after first half", 'h2_pending_state_clear("secondhalf_cancel");')
+    # The identity clear lives in the shared stock the branch calls last.
+    block += _between("stock h2_pending_state_clear(const reason[]) {", "reset_match_scores();")
     _assert_after_teardown_before_clear(
         block,
         'ktp_match_teardown_notify(savedMatchId, g_currentMap, "secondhalf_cancel"',

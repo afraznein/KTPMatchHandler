@@ -289,6 +289,6 @@ def test_test_mode_hooks_stay_out_of_production() -> None:
 def test_the_example_ini_carries_no_secret() -> None:
     text = (REPO_ROOT / "documents" / "reservations.ini.example").read_text(encoding="utf-8")
     keys = dict(l.split("=", 1) for l in text.splitlines() if l and not l.startswith(";"))
-    assert set(keys) == {"feed_url", "feed_secret"}
+    assert set(keys) == {"feed_url", "feed_secret", "handoff_url", "handoff_secret"}
     assert keys["feed_secret"] == "__PLACEHOLDER__"
     assert keys["feed_url"].startswith("https://")

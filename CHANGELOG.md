@@ -10,6 +10,87 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.200] - 2026-12-09
+
+### Added
+
+- **A pickup's 2nd half never starts on a reserved server; it moves to a free one.**
+  A `.12man`, or a `.scrim` whose first-half roster holds no player from the active
+  block's allowed list, whose 2nd half is pending while this server's reservation block
+  is active may not play that half here. The check runs every 5 s while the half is
+  pending and again at the 2nd-half go-live, and once it fires it is latched for the
+  match. `.draft` and the official types are not moved. A pickup already live in its 2nd
+  half when the block starts finishes, with the 0.10.199 warnings.
+- Server A posts its halftime state to the site (`POST <handoff_url>?server=<ip:port>`,
+  header `x-internal-server-handoff`, body `KTPHANDOFF 1` ... `end`), prints the offered
+  servers every 30 s in chat and as copyable `connect ip:port` console lines, edits the
+  match's Discord embed, and polls the handoff's status every 20 s. When another server
+  claims it, A closes its side with a new teardown: `KTP_MATCH_END ... (status
+  "relocated")`, AC match end, and `ktp_match_aborted` reason `relocated`. With no free
+  server, the site unreachable, the feature not configured, or no claim before the
+  deadline (the site's `expires`, at most 20 minutes; 10 minutes when nothing was ever
+  offered), the pickup ends after its 1st half: status `ended_after_h1`, reason
+  `relocation_failed`, and the open handoff is cancelled on the site.
+- Server B claims a moved half when a player joins one of the offered servers (`auto=1`,
+  at most one request per 15 s) or types `.resume` on any free server. The request
+  carries the player's SteamID tail; the reply's state is written into the same
+  `_ktp_*` keys halftime writes, and the server changes to the match map, so the
+  existing 2nd-half restore runs: same match id, sides swapped, 1st-half score,
+  budgets, roster, captains and Discord embed. B refuses to claim while it has any
+  match state, with its own block active or starting within 40 minutes, outside
+  enforce mode, or without the map, and releases the claim (`DELETE ... &release=1`)
+  when it cannot load it.
+- On B the 2nd half goes live only with at least `ktp_handoff_min_roster` (default 3)
+  first-half players per team on Allies or Axis, or the whole first-half roster of a
+  team that had fewer. Only players the claim brought on the roster count; a substitute
+  who readies on B joins the roster but not the count. `.override_ready_limits` does not bypass it. A moved half not
+  live 15 minutes after the claim ends (`relocation_abandoned`); one that finds a block
+  active on B ends rather than moving again (`relocation_blocked`).
+- Audit mode (`ktp_resv_mode 1`, the default) moves and ends nothing: it logs
+  `RESV_H2_WOULD_RELOCATE`, sends a `dry=1` POST to learn what the site would have
+  offered, and posts the outcome to the admin channel.
+- `reservations.ini` keys `handoff_url` and `handoff_secret` (the site's
+  `INTERNAL_SERVER_HANDOFF_SECRET`, a different secret from the block feed). Cvar
+  `ktp_handoff_min_roster`. Commands `.resume` and rcon `ktp_handoff_status`.
+- localinfo keys `_ktp_hin` (moved-in marker: handoff id, claim time, the first-half
+  roster count per team, source label) and
+  `_ktp_hmin` (half length, which is otherwise a global that does not reach another
+  server). Both are cleared on every exit.
+- Log events: `RESV_H2_RELOCATE`, `RESV_H2_WOULD_RELOCATE`, `RESV_H2_AUDIT_RESULT`,
+  `RESV_H2_REFUSED`, `RESV_H2_RELOCATED`, `RESV_H2_ENDED_AFTER_H1`,
+  `RESV_H2_MOVED_IN_BLOCKED`, `HANDOFF_POST`, `HANDOFF_POST_FAILED`,
+  `HANDOFF_NO_FREE_SERVER`, `HANDOFF_OFFERED`, `HANDOFF_STATUS`, `HANDOFF_FINAL_CHECK`,
+  `HANDOFF_CLAIM_SENT`, `HANDOFF_CLAIM_FAILED`, `HANDOFF_CLAIMED`,
+  `HANDOFF_CLAIM_RELEASED`, `HANDOFF_LOAD`, `HANDOFF_LOAD_STUCK`,
+  `HANDOFF_STALE_ROW_CANCELLED`, `HANDOFF_INBOUND_RESTORED`,
+  `HANDOFF_ROSTER_SHORT`, `HANDOFF_ARRIVAL_TIMEOUT`, `HANDOFF_TEARDOWN`,
+  `HANDOFF_RESET`, `HANDOFF_CANCELLED_BY_EXIT`.
+- Test mode: `amx_ktp_test_handoff_offer`, `amx_ktp_test_handoff_status` and
+  `amx_ktp_test_handoff_load` (each `<file in datadir>`) drive the relocation without
+  the network.
+
+### Changed
+
+- Reservation warnings: a pickup's first half that is live at block start is told its
+  2nd half will move (not "finish before kickoff"); the `.12man`/`.scrim` heads-up says
+  the same. A pending 2nd half being moved gets the relocation lines instead of the
+  overrun warnings.
+- The state clear of `.cancel` after the first half is now the stock
+  `h2_pending_state_clear()`, shared with the relocation exits. Same steps, same order.
+- No forward was added or renamed. `ktp_match_aborted` carries four new reason strings
+  (`relocated`, `relocation_failed`, `relocation_blocked`, `relocation_abandoned`);
+  KTPHLTVRecorder and KTPCvarChecker read the reason as free text and need no rebuild.
+
+### Tests
+
+- `tests/config_parse/test_handoff.py`: the 2nd-half decision (chained through
+  `resv_decide`), the deadline and the roster minimum run through `_pawn_sim`; the
+  go-live gates, the latch, audit, teardown coverage, the relocated teardown order,
+  the claim's localinfo keys, the watchdog, claim identity and stale-reply handling are
+  source contracts, each also run against a mutated source that must fail it.
+
+---
+
 ## [0.10.199] - 2026-12-09
 
 ### Added

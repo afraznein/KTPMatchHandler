@@ -403,7 +403,8 @@ stock resv_gate(id, MatchType:type, const phase[]) {
     return 0;
 }
 
-// A pickup allowed now but with a block starting within the hour: say when it must finish.
+// A pickup allowed now but with a block starting within the hour: a 2nd half that would
+// start inside it is moved to another server (ktp_matchhandler_handoff.inc).
 stock resv_heads_up(id, now, mode, const phase[]) {
     if (mode != RESV_MODE_ENFORCE || id <= 0 || !equal(phase, "command")) return;
     new b = resv_next_block(now, RESV_CONNECT_LOOKAHEAD);
@@ -411,7 +412,7 @@ stock resv_heads_up(id, now, mode, const phase[]) {
     new s[RESV_TEXT_SIZE], k[RESV_TEXT_SIZE];
     resv_time_text(g_resvStartText[b], g_resvStart[b], now, s, charsmax(s));
     resv_time_text(g_resvKickText[b], g_resvKick[b], now, k, charsmax(k));
-    client_print(id, print_chat, "[KTP] Heads up: this server is reserved from %s. Finish before the %s kickoff.", s, k);
+    client_print(id, print_chat, "[KTP] Heads up: this server is reserved from %s (%s kickoff). A 2nd half that would start after that moves to another server.", s, k);
 }
 
 stock resv_audit_post(b, const typeName[], const phase[]) {
@@ -430,8 +431,8 @@ stock resv_audit_post(b, const typeName[], const phase[]) {
     resv_post_admin("<:KTP:1002382703020212245> Reservation (audit): would refuse", desc, DISCORD_COLOR_BLUE);
 }
 
-// The first-half go-live of a pickup. A continuation (2nd half of the same match) is never
-// gated: a pickup that went live before the block finishes. Returns 1 when the start was
+// The first-half go-live of a pickup. A continuation is not gated here: a pickup's pending
+// 2nd half is refused by handoff_h2_refused() and moved. Returns 1 when the start was
 // refused and the pending phase has been backed out.
 stock resv_golive_refused() {
     // Any 2nd-half pending is excluded, not only a same-map one: the teardown below only
@@ -981,9 +982,10 @@ stock resv_warn_mark(const key[]) {
     g_resvWarnNext = (g_resvWarnNext + 1) % RESV_WARN_MEMO;
 }
 
-// A pickup that was live before the block starts finishes, with warnings. Nothing here
-// ends a match: the hour of lead is what keeps a pickup off the kickoff.
-stock resv_warn_overrun(b, now) {
+// A pickup live when the block starts finishes the half it is in, with warnings. A first
+// half is told its 2nd half moves; a 2nd half (or a booked teams' own scrim) is told to
+// finish before kickoff. Nothing here ends a match.
+stock resv_warn_overrun(b, now, firstHalf) {
     new stage = resv_overrun_stage(g_resvStart[b], g_resvKick[b], now);
     if (stage < 0) return;
     new key[RESV_MID_SIZE + 4];
@@ -1005,19 +1007,24 @@ stock resv_warn_overrun(b, now) {
     resv_time_text(g_resvStartText[b], g_resvStart[b], now, startText, charsmax(startText));
 
     if (stage == 4) {
-        log_ktp("event=RESV_OVERRUN_AT_KICKOFF type=%s match_id=%s pickup_match_id=%s mode=%d",
-            typeName, g_resvMid[b], g_matchId, mode);
+        log_ktp("event=RESV_OVERRUN_AT_KICKOFF type=%s match_id=%s pickup_match_id=%s mode=%d first_half=%d",
+            typeName, g_resvMid[b], g_matchId, mode, firstHalf);
         new desc[256];
         formatex(desc, charsmax(desc), "A %s is still running at the kickoff of %s (match %s).",
             typeName, title, g_resvMid[b]);
         if (mode != RESV_MODE_OFF) resv_post_admin("<:KTP:1002382703020212245> Pickup running at match kickoff", desc, DISCORD_COLOR_ORANGE);
-        if (mode == RESV_MODE_ENFORCE) announce_all("The booked match (%s) is due to start now. Please wrap up this game.", title);
+        if (mode == RESV_MODE_ENFORCE) {
+            if (firstHalf) announce_all("The booked match (%s) is due to start now. Finish this half; your 2nd half moves to another server.", title);
+            else announce_all("The booked match (%s) is due to start now. Please wrap up this game.", title);
+        }
         return;
     }
-    log_ktp("event=RESV_OVERRUN_WARN stage=%d mins_to_kickoff=%d type=%s match_id=%s mode=%d",
-        stage, minsToKick, typeName, g_resvMid[b], mode);
+    log_ktp("event=RESV_OVERRUN_WARN stage=%d mins_to_kickoff=%d type=%s match_id=%s mode=%d first_half=%d",
+        stage, minsToKick, typeName, g_resvMid[b], mode, firstHalf);
     if (mode != RESV_MODE_ENFORCE) return;
-    if (stage == 0) {
+    if (firstHalf) {
+        announce_all("This server is reserved from %s for %s. Finish this half; your 2nd half will be moved to a free server with the score kept.", startText, title);
+    } else if (stage == 0) {
         announce_all("Heads up: this server is reserved from %s for %s. Finish before the %s kickoff; no new pickup can start.", startText, title, kick);
     } else {
         announce_all("Booked match kickoff in %d minutes (%s). Please finish this game.", minsToKick, title);
@@ -1038,7 +1045,9 @@ public task_resv_tick() {
     for (new b = 0; b < g_resvNum; b++) {
         if (now >= g_resvEnd[b]) continue;
         if (pickupRunning && now >= g_resvStart[b] && !resv_override_active(g_resvOverrideUntil, now)) {
-            resv_warn_overrun(b, now);
+            // A pending 2nd half being moved or ended is told by the handoff itself.
+            if (!g_matchLive && handoff_active()) continue;
+            resv_warn_overrun(b, now, handoff_warn_first_half(b));
             continue;
         }
         // Lead notice, once per block, to a server about to become reserved.
