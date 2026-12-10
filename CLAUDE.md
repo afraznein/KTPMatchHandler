@@ -408,3 +408,7 @@ Match state survives map changes via localinfo keys:
 - `_ktp_ots` - OT scores per round
 - `_ktp_otst` - OT state (tech budgets + starting side)
 - `_ktp_hin` / `_ktp_hmin` - a 2nd half moved in from another server, and its half length
+- `_ktp_h2b` - the regulation score base (`g_regScoreBase`, "allies,axis"): how much of `_ktp_h2` is the restored 1st half.
+  Written only from a live 2nd half (go-live, verified restore, `.restarthalf`, `.setstate`), never from `plugin_init`,
+  whose base clear would erase it. A map-load finalize with `_ktp_h2` set and this key empty logs
+  `SECOND_HALF_FINALIZE_REFUSED` and closes with `ktp_match_aborted` reason `score_unverified`, never a guessed result.

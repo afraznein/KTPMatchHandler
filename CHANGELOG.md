@@ -10,6 +10,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.201] - 2026-12-10
+
+### Fixed
+
+- **A 2nd half finalized after a map change no longer assumes the scoreboard restore
+  took.** When the match-end changelevel is missed and the next map load finds a finished
+  2nd half, `finalize_completed_second_half` read `_ktp_h2` (the saved scoreboard) as the
+  grand total. That is right only if the 1st-half restore landed; if it was skipped or
+  failed, the 1st half was dropped and the wrong team could be reported as the winner.
+  The regulation score base (`g_regScoreBase`, 0.10.195) is now saved in its own localinfo
+  key, `_ktp_h2b` ("allies,axis"), and the finalize computes each total as 1st half plus
+  (saved scoreboard minus base), per side, logging `REG_SCORE_BASE_UNSET source=saved` or
+  `REG_SCORE_UNDERFLOW source=saved` like the changelevel path. `SECOND_HALF_FINALIZE`
+  now logs the base.
+- **If `_ktp_h2b` is missing, no result is reported.** The finalize logs
+  `SECOND_HALF_FINALIZE_REFUSED reason=reg_base_missing` with the saved scores, closes
+  the match for HLStatsX and the AC API (`KTP_MATCH_END ... (status "score_unverified")`),
+  says on the HUD and the Discord embed that the score could not be verified, and fires
+  `ktp_match_aborted` with reason `score_unverified` instead of `ktp_match_end`.
+- `_ktp_h2b` is written at the 2nd-half go-live, after a verified restore, by
+  `.restarthalf` and by `.setstate` (cleared for a half-1 `.setstate`), and cleared with
+  the rest of the match context.
+
 ## [0.10.200] - 2026-12-09
 
 ### Added

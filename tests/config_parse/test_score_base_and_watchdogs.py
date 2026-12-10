@@ -218,3 +218,91 @@ def test_the_hostname_is_a_cvar_write_with_no_buffer_flush() -> None:
     body = _code(_between("stock update_server_hostname() {", "\n}\n"))
     assert 'set_cvar_string("hostname", hostname);' in body
     assert "server_exec" not in body and "server_cmd" not in body
+
+
+# ------------------------------------------------------------- map-load finalize
+
+def _saved_final(source, h1, h2, base):
+    sim = Sim(source)
+    out = [0, 0]
+    sim.call("reg_second_half_from_saved", [*h1, *h2, *base, out])
+    return sim, (h1[0] + out[0], h1[1] + out[1])
+
+
+def test_a_saved_verified_base_reads_the_saved_scoreboard_as_the_total(source) -> None:
+    sim, totals = _saved_final(source, (5, 1), h2=(1 + 3, 5 + 2), base=(1, 5))
+    assert totals == (7, 4)
+    assert not sim.ktp("REG_SCORE_BASE_UNSET") and not sim.ktp("REG_SCORE_UNDERFLOW")
+
+
+def test_a_saved_zero_base_adds_the_first_half_back(source) -> None:
+    # The restore never took: _ktp_h2 holds the 2nd half alone, which team 1 lost 2-3.
+    sim, totals = _saved_final(source, (5, 1), h2=(3, 2), base=(0, 0))
+    assert totals == (7, 4)
+    assert sim.ktp("REG_SCORE_BASE_UNSET")
+
+
+def test_one_side_restored_is_counted_per_side(source) -> None:
+    # Allies' write took (base 1), Axis' did not (base 0).
+    sim, totals = _saved_final(source, (5, 1), h2=(1 + 3, 2), base=(1, 0))
+    assert totals == (7, 4)
+    assert not sim.ktp("REG_SCORE_BASE_UNSET")
+
+
+def test_a_saved_scoreboard_below_its_base_is_logged(source) -> None:
+    sim, totals = _saved_final(source, (5, 1), h2=(0, 0), base=(1, 5))
+    assert totals == (5, 1)
+    assert sim.ktp("REG_SCORE_UNDERFLOW")
+
+
+def _finalize() -> str:
+    return _code(_between("stock finalize_completed_second_half() {", "stock clear_localinfo_match_context() {"))
+
+
+def test_finalize_takes_the_second_half_from_the_saved_base_not_the_first_half() -> None:
+    body = _finalize()
+    assert "get_localinfo(LOCALINFO_REG_BASE, baseBuf, charsmax(baseBuf));" in body
+    assert "reg_second_half_from_saved(firstHalf1, firstHalf2, h2Allies, h2Axis, baseAllies, baseAxis, second);" in body
+    assert "h2Axis - firstHalf1" not in body and "h2Allies - firstHalf2" not in body
+
+
+def test_finalize_refuses_a_result_when_the_base_is_missing() -> None:
+    body = _finalize()
+    refuse = body[body.index("if (baseBuf[0] == EOS) {"):body.index("parse_scores(baseBuf, baseAllies, baseAxis);")]
+    order = ["SECOND_HALF_FINALIZE_REFUSED", 'ktp_match_teardown_notify(g_matchId, g_currentMap, "finalize_2nd_half"',
+             'fire_match_aborted(g_matchId, g_currentMap, "score_unverified");',
+             'reset_match_state_after_finalize("second_half_unverified");', "return;"]
+    assert [refuse.index(x) for x in order] == sorted(refuse.index(x) for x in order)
+    assert "g_fwdMatchEnd" not in refuse and "event=MATCH_END" not in refuse
+    # The refusal is decided before any total is computed or announced.
+    assert body.index("if (baseBuf[0] == EOS) {") < body.index("reg_second_half_from_saved(")
+    assert body.index("if (baseBuf[0] == EOS) {") < body.index("ExecuteForward(g_fwdMatchEnd")
+
+
+def test_the_base_is_persisted_wherever_a_live_second_half_sets_it() -> None:
+    golive = _code(_between('copy(halfText, charsmax(halfText), "2nd half");', "SCOREBOARD_RESTORE_SKIPPED"))
+    assert re.search(r"clear_reg_score_base\(\);\s*persist_reg_score_base\(\);", golive)
+    restore = _code(_between("public task_delayed_score_restore() {", "if (g_inOvertime) {\n        // OT: Chat"))
+    regulation = restore[restore.index("if (!g_inOvertime && g_currentHalf == 2) {"):]
+    assert regulation.index("g_regScoreBase[2] = g_firstHalfScore[1];") < regulation.index("persist_reg_score_base();")
+    restart = _code(_between("// Reset scoreboard to 1st half scores only", "RESTARTHALF_SCORES_RESET"))
+    assert re.search(r"clear_reg_score_base\(\);\s*persist_reg_score_base\(\);", restart)
+    setstate = _code(_between("stock execute_setstate(", "SETSTATE_CONTEXT_SAVED"))
+    assert re.search(r"set_localinfo\(LOCALINFO_H2_SCORES, buf\);\s*persist_reg_score_base\(\);", setstate)
+    assert re.search(r'set_localinfo\(LOCALINFO_H2_SCORES, ""\);\s*set_localinfo\(LOCALINFO_REG_BASE, ""\);', setstate)
+
+
+def test_the_saved_base_is_never_written_from_a_map_load_clear() -> None:
+    # plugin_init and the teardown clear the in-memory base; writing it there would
+    # erase the copy the map-load finalize reads.
+    assert "persist_reg_score_base" not in _code(_between("public plugin_init()", "\n}\n"))
+    assert "persist_reg_score_base" not in _code(_between("stock clear_competitive_match_flags(", "\n}\n"))
+    assert "LOCALINFO_REG_BASE" not in _code(_between("stock clear_reg_score_base() {", "\n}\n"))
+
+
+def test_the_saved_base_is_cleared_with_the_match_context() -> None:
+    clear = _code(_between("stock clear_localinfo_match_context() {", "\n}\n"))
+    assert 'set_localinfo(LOCALINFO_REG_BASE, "");' in clear
+    stale = _code(_between("// The dead match's SCORE keys outlive it", 'set_localinfo(LOCALINFO_OT_STATE, "");'))
+    assert 'set_localinfo(LOCALINFO_REG_BASE, "");' in stale
+    assert 'new const LOCALINFO_REG_BASE[]     = "_ktp_h2b";' in SOURCE

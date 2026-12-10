@@ -26,7 +26,8 @@ forward ktp_match_end(const matchId[], const map[], MatchType:matchType, team1Sc
 // A match closed with no result: a second-half .cancel ("secondhalf_cancel"),
 // a .forcereset ("forcereset"), a pending second half dropped by a map change
 // ("abandoned", "abandoned_pending"), a regulation half cut off by a map change
-// ("abandoned_regulation"), or an OT round cut off by a map change
-// ("abandoned_ot"). None of these fires ktp_match_end, so a
+// ("abandoned_regulation"), an OT round cut off by a map change
+// ("abandoned_ot"), or a 2nd half finished across a map change whose score
+// cannot be verified ("score_unverified"). None of these fires ktp_match_end, so a
 // consumer that only scores results can ignore this one.
 forward ktp_match_aborted(const matchId[], const map[], MatchType:matchType, const reason[]);

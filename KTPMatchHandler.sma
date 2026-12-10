@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.200"
+#define PLUGIN_VERSION "0.10.201"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -508,6 +508,7 @@ new const LOCALINFO_LIVE[]         = "_ktp_live";     // "1" if match is live (f
 new const LOCALINFO_STATE[]        = "_ktp_state";    // "pauseA,pauseX,techA,techX" (consolidated)
 new const LOCALINFO_H1_SCORES[]    = "_ktp_h1";       // 1st half scores: "score1,score2"
 new const LOCALINFO_H2_SCORES[]    = "_ktp_h2";       // 2nd half running scores (for abandoned match detection)
+new const LOCALINFO_REG_BASE[]     = "_ktp_h2b";      // g_regScoreBase "allies,axis": how much of _ktp_h2 is the restored 1st half
 new const LOCALINFO_TEAMNAME1[]    = "_ktp_t1n";      // Team 1 name (started as Allies)
 new const LOCALINFO_TEAMNAME2[]    = "_ktp_t2n";      // Team 2 name (started as Axis)
 new const LOCALINFO_DISCORD_MSG[]  = "_ktp_dmsg";     // Discord embed message ID
@@ -1898,6 +1899,14 @@ stock clear_reg_score_base() {
     g_regScoreBase[2] = 0;
 }
 
+// Only from a live 2nd half: plugin_init clears the base on every map, and writing
+// that would erase the copy a map-load finalize needs.
+stock persist_reg_score_base() {
+    new buf[16];
+    format_scores(buf, charsmax(buf), g_regScoreBase[1], g_regScoreBase[2]);
+    set_localinfo(LOCALINFO_REG_BASE, buf);
+}
+
 // Delayed score restoration for 2nd half or OT (waits for round restart to complete)
 public task_delayed_score_restore() {
     log_ktp("event=DELAYED_SCORE_RESTORE_START matchLive=%d half=%d inOT=%d pendingAllies=%d pendingAxis=%d",
@@ -1946,6 +1955,7 @@ public task_delayed_score_restore() {
     if (!g_inOvertime && g_currentHalf == 2) {
         if (afterAllies == g_pendingScoreAllies) g_regScoreBase[1] = g_firstHalfScore[2];
         if (afterAxis == g_pendingScoreAxis) g_regScoreBase[2] = g_firstHalfScore[1];
+        persist_reg_score_base();
     }
     #endif
 
@@ -7481,6 +7491,25 @@ stock finalize_abandoned_match(const mode[], const savedMap[]) {
     reset_match_state_after_finalize("abandoned");
 }
 
+// Each team's 2nd half from the saved scoreboard, team 1 on Axis. A side whose
+// restore never took has base 0, so its scoreboard is the 2nd half alone.
+stock reg_second_half_from_saved(h1Team1, h1Team2, h2Allies, h2Axis, baseAllies, baseAxis, out[]) {
+    if (!baseAllies && !baseAxis && (h1Team1 || h1Team2)) {
+        log_ktp("event=REG_SCORE_BASE_UNSET source=saved match_id=%s h1=%d-%d allies=%d axis=%d",
+                g_matchId, h1Team1, h1Team2, h2Allies, h2Axis);
+    }
+    new team1SecondHalf = h2Axis - baseAxis;
+    new team2SecondHalf = h2Allies - baseAllies;
+    if (team1SecondHalf < 0 || team2SecondHalf < 0) {
+        log_ktp("event=REG_SCORE_UNDERFLOW source=saved match_id=%s allies=%d axis=%d base=%d,%d",
+                g_matchId, h2Allies, h2Axis, baseAllies, baseAxis);
+    }
+    if (team1SecondHalf < 0) team1SecondHalf = 0;
+    if (team2SecondHalf < 0) team2SecondHalf = 0;
+    out[0] = team1SecondHalf;
+    out[1] = team2SecondHalf;
+}
+
 // Finalize a completed 2nd half (detected when map cycled back to same map with _ktp_live="1")
 // This handles the case where plugin_end didn't run but we're on the correct map.
 // It does NOT trigger overtime — a tie is announced and the match ends; OT is
@@ -7503,26 +7532,6 @@ stock finalize_completed_second_half() {
     g_firstHalfScore[1] = firstHalf1;
     g_firstHalfScore[2] = firstHalf2;
 
-    // Get 2nd half scores from localinfo (persisted by periodic save)
-    // These are DODX cumulative scores (restored 1st half + 2nd half play)
-    new h2Buf[16];
-    new h2Allies = 0, h2Axis = 0;
-    get_localinfo(LOCALINFO_H2_SCORES, h2Buf, charsmax(h2Buf));
-    parse_scores(h2Buf, h2Allies, h2Axis);
-
-    // Calculate 2nd half contributions (subtract restored 1st half values)
-    // We restored: Allies = g_firstHalfScore[2], Axis = g_firstHalfScore[1]
-    new team1SecondHalf = h2Axis - firstHalf1;   // Team 1 was Axis in 2nd half
-    new team2SecondHalf = h2Allies - firstHalf2; // Team 2 was Allies in 2nd half
-
-    // Calculate grand totals
-    new team1Total = firstHalf1 + team1SecondHalf;  // = h2Axis
-    new team2Total = firstHalf2 + team2SecondHalf;  // = h2Allies
-
-    log_ktp("event=SECOND_HALF_FINALIZE match_id=%s h1=%d-%d h2_dodx=%d-%d team1_2nd=%d team2_2nd=%d total=%d-%d",
-            g_matchId, firstHalf1, firstHalf2, h2Allies, h2Axis,
-            team1SecondHalf, team2SecondHalf, team1Total, team2Total);
-
     // Restore Discord message ID
     new discordMsgId[32], discordChannelId[64];
     get_localinfo(LOCALINFO_DISCORD_MSG, discordMsgId, charsmax(discordMsgId));
@@ -7531,6 +7540,49 @@ stock finalize_completed_second_half() {
         copy(g_discordMatchMsgId, charsmax(g_discordMatchMsgId), discordMsgId);
         copy(g_discordMatchChannelId, charsmax(g_discordMatchChannelId), discordChannelId);
     }
+
+    // _ktp_h2 is the scoreboard from the periodic save. It carries the 1st half
+    // only where the restore took, and _ktp_h2b records how much that was.
+    new h2Buf[16], baseBuf[16];
+    new h2Allies = 0, h2Axis = 0, baseAllies = 0, baseAxis = 0;
+    get_localinfo(LOCALINFO_H2_SCORES, h2Buf, charsmax(h2Buf));
+    parse_scores(h2Buf, h2Allies, h2Axis);
+    get_localinfo(LOCALINFO_REG_BASE, baseBuf, charsmax(baseBuf));
+
+    if (baseBuf[0] == EOS) {
+        // Without the base either reading of _ktp_h2 can be wrong, so no result is reported.
+        log_ktp("event=SECOND_HALF_FINALIZE_REFUSED match_id=%s reason=reg_base_missing h1=%d-%d h2_dodx=%d-%d",
+                g_matchId, firstHalf1, firstHalf2, h2Allies, h2Axis);
+        ktp_match_teardown_notify(g_matchId, g_currentMap, "finalize_2nd_half", "status", "score_unverified");
+
+        set_hudmessage(255, 200, 0, -1.0, 0.3, 0, 0.0, 10.0, 0.5, 0.5, -1);
+        show_hudmessage(0, "=== MATCH OVER ===^n^nThe final score could not be verified.^nAn admin will confirm the result.");
+
+        #if defined HAS_CURL
+        if (discordMsgId[0]) {
+            new unverifiedStatus[128];
+            formatex(unverifiedStatus, charsmax(unverifiedStatus),
+                    "MATCH OVER - final score not verified (1st half: %d-%d)", firstHalf1, firstHalf2);
+            send_match_embed_update(unverifiedStatus);
+        }
+        #endif
+
+        fire_match_aborted(g_matchId, g_currentMap, "score_unverified");
+        reset_match_state_after_finalize("second_half_unverified");
+        return;
+    }
+    parse_scores(baseBuf, baseAllies, baseAxis);
+
+    new second[2];
+    reg_second_half_from_saved(firstHalf1, firstHalf2, h2Allies, h2Axis, baseAllies, baseAxis, second);
+    new team1SecondHalf = second[0];
+    new team2SecondHalf = second[1];
+    new team1Total = firstHalf1 + team1SecondHalf;
+    new team2Total = firstHalf2 + team2SecondHalf;
+
+    log_ktp("event=SECOND_HALF_FINALIZE match_id=%s h1=%d-%d h2_dodx=%d-%d base=%d,%d team1_2nd=%d team2_2nd=%d total=%d-%d",
+            g_matchId, firstHalf1, firstHalf2, h2Allies, h2Axis, baseAllies, baseAxis,
+            team1SecondHalf, team2SecondHalf, team1Total, team2Total);
 
     // Check for tie - announce but do NOT auto-trigger OT
     // (OT is now explicit via .ktpOT or .draftOT commands)
@@ -7601,6 +7653,7 @@ stock clear_localinfo_match_context() {
     set_localinfo(LOCALINFO_STATE, "");
     set_localinfo(LOCALINFO_H1_SCORES, "");
     set_localinfo(LOCALINFO_H2_SCORES, "");  // Clear 2nd half scores
+    set_localinfo(LOCALINFO_REG_BASE, "");
     set_localinfo(LOCALINFO_TEAMNAME1, "");
     set_localinfo(LOCALINFO_TEAMNAME2, "");
     set_localinfo(LOCALINFO_DISCORD_MSG, "");
@@ -10581,6 +10634,7 @@ stock execute_restart_half(id, const name[], const sid[], const ip[]) {
     // Reset scoreboard to 1st half scores only (2nd half goes back to 0-0)
     // In 2nd half: Allies = Team 2, Axis = Team 1
     clear_reg_score_base();  // the round restart wipes the scoreboard; the restore re-sets it
+    persist_reg_score_base();
     // So: Allies scoreboard = Team 2's 1st half score, Axis scoreboard = Team 1's 1st half score
     #if defined HAS_DODX
     if (dodx_has_gamerules()) {
@@ -10931,9 +10985,11 @@ stock execute_setstate(id, const name[], const sid[], const ip[], half, allies, 
     if (half == 2) {
         format_scores(buf, charsmax(buf), allies, axis);
         set_localinfo(LOCALINFO_H2_SCORES, buf);
+        persist_reg_score_base();
     } else {
         // A stale H2 row would make the restore path treat half 1 as a finished match
         set_localinfo(LOCALINFO_H2_SCORES, "");
+        set_localinfo(LOCALINFO_REG_BASE, "");
     }
     set_localinfo(LOCALINFO_TEAMNAME1, g_team1Name);
     set_localinfo(LOCALINFO_TEAMNAME2, g_team2Name);
@@ -11284,6 +11340,7 @@ public cmd_ready(id) {
             // report the dead one's half-1 scores under the new id.
             set_localinfo(LOCALINFO_H1_SCORES, "");
             set_localinfo(LOCALINFO_H2_SCORES, "");
+            set_localinfo(LOCALINFO_REG_BASE, "");
             set_localinfo(LOCALINFO_REG_SCORES, "");
             set_localinfo(LOCALINFO_OT_SCORES, "");
             set_localinfo(LOCALINFO_OT_STATE, "");
@@ -11367,6 +11424,7 @@ public cmd_ready(id) {
             g_secondHalfPending = false;
             copy(halfText, charsmax(halfText), "2nd half");
             clear_reg_score_base();  // stays 0 unless the delayed restore verifies
+            persist_reg_score_base();
 
             // Announce 2nd half with team side swap and first half scores
             announce_all("=== 2nd HALF STARTING ===");

@@ -33,7 +33,7 @@ instinct disagree, the rule wins — each one was paid for with a production inc
   engine mode.
 - Match state survives map changes via localinfo keys (`_ktp_mid`, `_ktp_map`,
   `_ktp_mode`, `_ktp_state`, `_ktp_h1`, `_ktp_t1n`/`_ktp_t2n`, `_ktp_reg`,
-  `_ktp_ots`, `_ktp_otst`). Any new persistent state needs a localinfo key AND a
+  `_ktp_ots`, `_ktp_otst`, `_ktp_h2b`). Any new persistent state needs a localinfo key AND a
   clear on every teardown exit (see below).
 - **A localinfo value has a hard 127-char ceiling and overflow is silent.**
   `set_localinfo` resolves to the engine's `Info_SetValueForStarKey`, which rejects
