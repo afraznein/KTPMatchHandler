@@ -221,6 +221,13 @@ def test_parser_rejects_malformed_blocks_and_skips_unknown_lines() -> None:
     assert line.rstrip().endswith("return 0;"), "an unknown keyword is skipped, not a rejection"
 
 
+def test_label_fields_are_start_kickoff_end_title() -> None:
+    line = _body(INC, "stock resv_parse_line(const line[], reason[], reasonLen) {")
+    order = [line.index(f"resv_clean_text({f}, g_resvStage{dst}") for f, dst in
+             (("f1", "StartText"), ("f2", "KickText"), ("f3", "EndText"), ("f4", "Title"))]
+    assert order == sorted(order)
+
+
 def test_sid_tail_ignores_the_universe_digit() -> None:
     tail = _body(INC, "stock resv_sid_tail(const sid[], out[], len) {")
     assert 'contain(sid, ":")' in tail and "sid[c + 1]" in tail

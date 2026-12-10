@@ -480,7 +480,7 @@ stock resv_stage_find(const mid[]) {
 //   generated <epoch>                            site clock, required
 //   server <label>                               informational
 //   block <match_id> <start> <kickoff> <end>     UTC epoch seconds, start <= kickoff < end
-//   label <match_id> <start>|<end>|<title>[|<kickoff>]   display text, Eastern time
+//   label <match_id> <start>|<kickoff>|<end>|<title>     display text, Eastern time
 //   ids <match_id> <Y:Z> ...                     allowed accounts, after the block line
 //   end                                          required; anything without it is rejected whole
 // Unknown keywords are ignored so the site can add lines without breaking older builds.
@@ -547,9 +547,9 @@ stock resv_parse_line(const line[], reason[], reasonLen) {
         strtok2(r1, f2, charsmax(f2), r2, charsmax(r2), '|', 1);
         strtok2(r2, f3, charsmax(f3), f4, charsmax(f4), '|', 1);
         resv_clean_text(f1, g_resvStageStartText[b], charsmax(g_resvStageStartText[]));
-        resv_clean_text(f2, g_resvStageEndText[b], charsmax(g_resvStageEndText[]));
-        resv_clean_text(f3, g_resvStageTitle[b], charsmax(g_resvStageTitle[]));
-        resv_clean_text(f4, g_resvStageKickText[b], charsmax(g_resvStageKickText[]));
+        resv_clean_text(f2, g_resvStageKickText[b], charsmax(g_resvStageKickText[]));
+        resv_clean_text(f3, g_resvStageEndText[b], charsmax(g_resvStageEndText[]));
+        resv_clean_text(f4, g_resvStageTitle[b], charsmax(g_resvStageTitle[]));
         return 0;
     }
     if (equal(kw, "ids")) {
