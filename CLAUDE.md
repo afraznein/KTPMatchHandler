@@ -371,6 +371,24 @@ scope; the .sma calls into it only through untagged functions).
 - `ktp_resv_mode 1` (audit) changes nothing a player sees; it logs `RESV_WOULD_REFUSE`
   and posts to the admin channel, debounced per block and type.
 
+## Pickup 2nd-half relocation (0.10.200+)
+
+`ktp_matchhandler_handoff.inc`, included after the resv include.
+- A pending 2nd half of a gated pickup inside an active block never goes live here:
+  `handoff_h2_refused()` at the go-live, and the 5 s tick, latch it once it fires.
+- The reply format is assumed in `handoff_parse` / `handoff_parse_line` only.
+- Server B does not restore anything itself: it writes the claim into the keys
+  `handle_first_half_end()` writes and changes level, so the normal restore and every
+  existing pending-2nd-half exit cover a moved half too. Keep `handoff_load` writing
+  every key that save writes (a test compares the two).
+- Every exit reaches `handoff_reset()` through `clear_localinfo_match_context()` or
+  `reset_match_state_after_finalize()`. It cancels an open handoff on the site (A) or
+  releases an unloaded claim (B). The handoff state is NOT reset in `plugin_init`: it
+  must survive a same-map reload of a pending 2nd half; the tick drops it when the
+  match it belongs to is gone.
+- Relocation exits close through `handoff_close()`: teardown notify, `ktp_match_aborted`,
+  then `h2_pending_state_clear()`, the stock `.cancel` uses.
+
 ## Score Restoration
 
 - Direct `dodx_set_team_score()` can crash if called during map changes
@@ -389,3 +407,4 @@ Match state survives map changes via localinfo keys:
 - `_ktp_reg` - Regulation totals (OT)
 - `_ktp_ots` - OT scores per round
 - `_ktp_otst` - OT state (tech budgets + starting side)
+- `_ktp_hin` / `_ktp_hmin` - a 2nd half moved in from another server, and its half length

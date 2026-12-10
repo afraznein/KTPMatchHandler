@@ -18,3 +18,12 @@ feed_url=https://ktpleague.gg/api/internal/servers/blocks
 ; Sent as the x-internal-server-blocks header. Same value as the site's
 ; INTERNAL_SERVER_BLOCKS_SECRET.
 feed_secret=__PLACEHOLDER__
+
+; Moving a pickup's 2nd half off a reserved server (0.10.200+). The plugin
+; appends ?server=<ip:port> and the query for each call. Without both keys a
+; pickup that has to move ends after its 1st half instead (in enforce mode).
+handoff_url=https://ktpleague.gg/api/internal/servers/handoff
+
+; Sent as the x-internal-server-handoff header. Same value as the site's
+; INTERNAL_SERVER_HANDOFF_SECRET, which is NOT the feed secret above.
+handoff_secret=__PLACEHOLDER__

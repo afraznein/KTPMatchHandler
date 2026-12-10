@@ -1,6 +1,6 @@
 # KTP Match Handler
 
-**Version 0.10.199** - Advanced competitive match management system for Day of Defeat servers
+**Version 0.10.200** - Advanced competitive match management system for Day of Defeat servers
 
 A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-powered pause controls with real-time HUD updates, Discord integration, HLStatsX stats integration, match type differentiation, half tracking with context persistence, and comprehensive logging capabilities.
 
@@ -550,8 +550,18 @@ A league match booked on ktpleague.gg reserves its server from one hour before t
 booked hold to the hold's end. Inside that block `.12man` is refused and `.scrim`
 needs a rostered player or approved ringer from either booked team on Allies or Axis
 (checked at the command, the menu and again at first-half go-live). `.draft`,
-`.ktp`, `.ktpOT` and `.draftOT` are unaffected. A pickup already live when a block
-starts finishes, with chat warnings at block start and 30/15/5 minutes before kickoff.
+`.ktp`, `.ktpOT` and `.draftOT` are unaffected. A pickup already in its 2nd half when a
+block starts finishes, with chat warnings at block start and 30/15/5 minutes before
+kickoff.
+
+**A pickup's 2nd half never starts inside a block (v0.10.200+).** It moves: the server
+posts its halftime state to the site, prints the free servers the site offers (chat and
+copyable `connect ip:port` console lines every 30 s) and edits the Discord embed.
+Joining an offered server, or typing `.resume` on any free server, claims it there; that
+server restores the 2nd half with the same match id, swapped sides, 1st-half score,
+budgets and roster, and goes live once `ktp_handoff_min_roster` (3) first-half players
+per team are present. No free server, no site or no claim in time: the pickup ends after
+its 1st half. Needs `handoff_url` and `handoff_secret` in `reservations.ini`.
 
 The plugin polls `feed_url?server=<ip:port>` every 3 minutes with the
 `x-internal-server-blocks` header and caches the last good answer in
@@ -562,7 +572,8 @@ No file means the feature is off.
 
 Commands: `.reserved` (current or next block), `.resvoverride [off]` / rcon
 `ktp_resv_override [off]` (ADMIN_RCON: lift the block on this server until it ends,
-logged and posted to Discord), rcon `ktp_resv_status`.
+logged and posted to Discord), rcon `ktp_resv_status`, `.resume` (claim a moved 2nd
+half), rcon `ktp_handoff_status`.
 
 ### All CVARs
 
@@ -875,7 +886,7 @@ For support and questions, please open an issue on GitHub.
 
 ## Status
 
-- **Current Version**: v0.10.199
+- **Current Version**: v0.10.200
 - **Status**: Production on KTP-ReHLDS extension mode. The version above is this tree's; which
   build the fleet runs is recorded by md5 outside this repo, not here
 - **Runs On**: KTP-ReHLDS + KTP-ReAPI + KTPAMXX (extension mode, no Metamod)
@@ -887,7 +898,7 @@ For support and questions, please open an issue on GitHub.
 
 ```
 ╔════════════════════════════════════════════════════════════╗
-║             KTP MATCH HANDLER v0.10.199                    ║
+║             KTP MATCH HANDLER v0.10.200                    ║
 ║              Quick Command Reference                       ║
 ╠════════════════════════════════════════════════════════════╣
 ║  MATCH CONTROL                                             ║
@@ -925,4 +936,4 @@ For support and questions, please open an issue on GitHub.
 
 ---
 
-**KTP Match Handler v0.10.199** - Making competitive Day of Defeat matches better, one pause at a time.
+**KTP Match Handler v0.10.200** - Making competitive Day of Defeat matches better, one pause at a time.
