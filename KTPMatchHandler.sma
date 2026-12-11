@@ -1907,8 +1907,8 @@ stock persist_reg_score_base() {
     set_localinfo(LOCALINFO_REG_BASE, buf);
 }
 
-// The map-load finalize reads _ktp_h2 against _ktp_h2b, so a writer that moves
-// one of them out of step with the other has to write both.
+// The map-load finalize reads _ktp_h2 against _ktp_h2b, so a command that resets
+// the scoreboard's meaning writes both. The restore still updates the base alone.
 stock persist_h2_and_reg_base(h2Allies, h2Axis, baseAllies, baseAxis) {
     new buf[16];
     format_scores(buf, charsmax(buf), h2Allies, h2Axis);
