@@ -286,9 +286,9 @@ def test_the_base_is_persisted_wherever_a_live_second_half_sets_it() -> None:
     regulation = restore[restore.index("if (!g_inOvertime && g_currentHalf == 2) {"):]
     assert regulation.index("g_regScoreBase[2] = g_firstHalfScore[1];") < regulation.index("persist_reg_score_base();")
     restart = _code(_between("// Reset scoreboard to 1st half scores only", "RESTARTHALF_SCORES_RESET"))
-    assert re.search(r"clear_reg_score_base\(\);\s*persist_reg_score_base\(\);", restart)
+    assert re.search(r"clear_reg_score_base\(\);\s*persist_h2_and_reg_base\(0, 0, 0, 0\);", restart)
     setstate = _code(_between("stock execute_setstate(", "SETSTATE_CONTEXT_SAVED"))
-    assert re.search(r"set_localinfo\(LOCALINFO_H2_SCORES, buf\);\s*persist_reg_score_base\(\);", setstate)
+    assert re.search(r"if \(half == 2\) \{\s*persist_h2_and_reg_base\(allies, axis, h1t2, h1t1\);", setstate)
     assert re.search(r'set_localinfo\(LOCALINFO_H2_SCORES, ""\);\s*set_localinfo\(LOCALINFO_REG_BASE, ""\);', setstate)
 
 
@@ -306,3 +306,80 @@ def test_the_saved_base_is_cleared_with_the_match_context() -> None:
     stale = _code(_between("// The dead match's SCORE keys outlive it", 'set_localinfo(LOCALINFO_OT_STATE, "");'))
     assert 'set_localinfo(LOCALINFO_REG_BASE, "");' in stale
     assert 'new const LOCALINFO_REG_BASE[]     = "_ktp_h2b";' in SOURCE
+
+
+# ------------------------------------------------------------- _ktp_h2 and _ktp_h2b in step
+
+def test_the_pair_writer_writes_both_keys() -> None:
+    body = _code(_between("stock persist_h2_and_reg_base(", "\n}\n"))
+    order = ["format_scores(buf, charsmax(buf), h2Allies, h2Axis);", "set_localinfo(LOCALINFO_H2_SCORES, buf);",
+             "format_scores(buf, charsmax(buf), baseAllies, baseAxis);", "set_localinfo(LOCALINFO_REG_BASE, buf);"]
+    assert [body.index(x) for x in order] == sorted(body.index(x) for x in order)
+
+
+def _restart_then_changelevel(source):
+    """A live 2nd half at 5-4 (1st half 3-1), .restarthalf, then a map change before the restore."""
+    sim = Sim(source)
+    sim.g.update(g_matchLive=True, g_currentHalf=2, g_roundLive=True,
+                 g_firstHalfScore=[0, 3, 1], g_matchScore=[0, 5, 4], g_regScoreBase=[0, 1, 3])
+    saved = {"h2": (5, 4), "base": (1, 3)}
+    sim.call("execute_restart_half", [1, "admin", "STEAM_0:0:1", "127.0.0.1"])
+    for _, name, args, _ in sim.calls:
+        if name == "persist_h2_and_reg_base":
+            saved["h2"], saved["base"] = tuple(args[:2]), tuple(args[2:])
+        elif name == "persist_reg_score_base":
+            saved["base"] = tuple(sim.g["g_regScoreBase"][1:])
+    sim.tasks = []  # the changelevel clears the delayed restore
+    return sim, saved
+
+
+def test_a_map_change_before_the_restarthalf_restore_does_not_count_the_first_half_twice(source) -> None:
+    _, saved = _restart_then_changelevel(source)
+    assert saved == {"h2": (0, 0), "base": (0, 0)}
+    _, totals = _saved_final(source, (3, 1), h2=saved["h2"], base=saved["base"])
+    assert totals == (3, 1)
+    # A same-map reload reads 0,0 as a 2nd half still to be played, not as a result.
+    assert 'if (h2ScoresBuf[0] == EOS || equal(h2ScoresBuf, "0,0")) {' in SOURCE
+
+
+def test_the_old_restarthalf_pair_double_counts(source) -> None:
+    # Control: the pre-restart total against a 0 base, as 0.10.202 left it.
+    _, totals = _saved_final(source, (3, 1), h2=(5, 4), base=(0, 0))
+    assert totals == (3 + 4, 1 + 5)
+
+
+def test_a_restore_that_lands_before_the_next_save_is_clamped_not_doubled(source) -> None:
+    # The restore saves base = 1st half while _ktp_h2 can still read 0,0.
+    sim, totals = _saved_final(source, (3, 1), h2=(0, 0), base=(1, 3))
+    assert totals == (3, 1)
+    assert sim.ktp("REG_SCORE_UNDERFLOW")
+
+
+def _setstate_saved_pair(**env):
+    body = _code(_between("stock execute_setstate(", "SETSTATE_CONTEXT_SAVED"))
+    call = re.search(r"if \(half == 2\) \{\s*persist_h2_and_reg_base\(([^)]*)\);", body)
+    values = [env[a.strip()] for a in call.group(1).split(",")]
+    return tuple(values[:2]), tuple(values[2:])
+
+
+def test_a_setstate_second_half_finalizes_once_with_or_without_the_restore(source) -> None:
+    # Allies 5 - 4 Axis over a 3-1 1st half: team 1 (Axis) scored 1 in the 2nd half, team 2 scored 4.
+    h2, base = _setstate_saved_pair(allies=5, axis=4, h1t1=3, h1t2=1)
+    assert h2 == (5, 4) and base == (1, 3)
+    _, totals = _saved_final(source, (3, 1), h2=h2, base=base)
+    assert totals == (4, 5)
+    # The direct-write branch sets the same base in memory, so both branches save one pair.
+    sim = Sim(source)
+    sim.g.update(g_firstHalfScore=[0, 3, 1], g_regScoreBase=[0, 0, 0])
+    sim.call("set_reg_score_base", [])
+    assert tuple(sim.g["g_regScoreBase"][1:]) == base
+    # Control: the 0.10.202 deferred pair (full totals, base 0) counts the 1st half twice.
+    _, old = _saved_final(source, (3, 1), h2=(5, 4), base=(0, 0))
+    assert old == (3 + 4, 1 + 5)
+
+
+def test_the_saved_pair_is_written_outside_the_gamerules_branch() -> None:
+    body = _code(_between("stock execute_setstate(", "SETSTATE_CONTEXT_SAVED"))
+    assert body.index("SETSTATE_SCORE_DEFERRED") < body.index("#endif") < body.index("persist_h2_and_reg_base(")
+    # The in-memory base still starts at 0 there; the restore's per-side verify sets it.
+    assert re.search(r"\} else \{\s*clear_reg_score_base\(\);\s*g_pendingScoreAllies = allies;", body)

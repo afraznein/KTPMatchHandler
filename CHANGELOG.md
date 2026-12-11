@@ -10,6 +10,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.10.203] - 2026-12-11
+
+### Fixed
+
+- **`.restarthalf` followed by a map change no longer counts the 1st half twice.**
+  The restart saved the regulation base (`_ktp_h2b`) as 0,0 but left `_ktp_h2` holding the
+  pre-restart scoreboard, which includes the 1st half. A map change before the delayed
+  restore (the clan countdown plus about 2 s) then finalized as 2x the 1st half plus the
+  discarded points: on a same-map reload that went out through `ktp_match_end` as the final
+  result. The restart now writes `_ktp_h2` as 0,0 together with the base, so the pair says
+  "2nd half restarted, nothing scored". A same-map reload reads that as a 2nd half still to
+  be played, and a different-map abandon reports the 1st half as the score so far.
+- **`.setstate` half 2 with no gamerules (the changelevel window) saves a base that matches
+  the totals it saves.** It wrote the admin's full totals to `_ktp_h2` but a base of 0,0,
+  because the base was left to the deferred restore, and a map change wipes that task. The
+  saved base is now the 1st half, as the direct-write branch already had it. The in-memory
+  base still starts at 0, so the restore's per-side verify is unchanged.
+- Both writes go through one stock, `persist_h2_and_reg_base`, which writes `_ktp_h2` and
+  `_ktp_h2b` together. The normal go-live, the delayed restore and the periodic save are
+  unchanged.
+
 ## [0.10.202] - 2026-12-10
 
 ### Fixed
