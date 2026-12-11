@@ -23,12 +23,12 @@ SYSTIME_BASE = 1_793_000_000
 # Pawn stocks that wrap engine output; the simulator records them instead.
 AS_NATIVE = {"log_ktp", "ktp_activate_initial_roundlive_stats", "update_match_scores_from_dodx",
              "announce_all", "safe_sid", "clear_saved_scores", "task_delayed_score_restore",
-             "persist_reg_score_base"}
+             "persist_reg_score_base", "persist_h2_and_reg_base"}
 # Natives with no effect on round state: recorded in Sim.calls with the pause flag.
 RECORDED = {"ktp_activate_initial_roundlive_stats", "update_match_scores_from_dodx",
             "announce_all", "clear_saved_scores", "task_delayed_score_restore", "server_cmd",
             "server_exec", "dodx_set_team_score", "dodx_flush_all_stats", "dodx_reset_all_stats",
-            "ktp_unpause_now", "persist_reg_score_base"}
+            "ktp_unpause_now", "persist_reg_score_base", "persist_h2_and_reg_base"}
 
 
 # ---------------------------------------------------------------- source ----

@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.202"
+#define PLUGIN_VERSION "0.10.203"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -1904,6 +1904,16 @@ stock clear_reg_score_base() {
 stock persist_reg_score_base() {
     new buf[16];
     format_scores(buf, charsmax(buf), g_regScoreBase[1], g_regScoreBase[2]);
+    set_localinfo(LOCALINFO_REG_BASE, buf);
+}
+
+// The map-load finalize reads _ktp_h2 against _ktp_h2b, so a command that resets
+// the scoreboard's meaning writes both. The restore still updates the base alone.
+stock persist_h2_and_reg_base(h2Allies, h2Axis, baseAllies, baseAxis) {
+    new buf[16];
+    format_scores(buf, charsmax(buf), h2Allies, h2Axis);
+    set_localinfo(LOCALINFO_H2_SCORES, buf);
+    format_scores(buf, charsmax(buf), baseAllies, baseAxis);
     set_localinfo(LOCALINFO_REG_BASE, buf);
 }
 
@@ -10655,7 +10665,9 @@ stock execute_restart_half(id, const name[], const sid[], const ip[]) {
     // Reset scoreboard to 1st half scores only (2nd half goes back to 0-0)
     // In 2nd half: Allies = Team 2, Axis = Team 1
     clear_reg_score_base();  // the round restart wipes the scoreboard; the restore re-sets it
-    persist_reg_score_base();
+    // _ktp_h2 still holds the pre-restart total; left against a 0 base, a map change
+    // before the restore counts the 1st half twice.
+    persist_h2_and_reg_base(0, 0, 0, 0);
     // So: Allies scoreboard = Team 2's 1st half score, Axis scoreboard = Team 1's 1st half score
     #if defined HAS_DODX
     if (dodx_has_gamerules()) {
@@ -11004,9 +11016,9 @@ stock execute_setstate(id, const name[], const sid[], const ip[], half, allies, 
     format_scores(buf, charsmax(buf), g_firstHalfScore[1], g_firstHalfScore[2]);
     set_localinfo(LOCALINFO_H1_SCORES, buf);
     if (half == 2) {
-        format_scores(buf, charsmax(buf), allies, axis);
-        set_localinfo(LOCALINFO_H2_SCORES, buf);
-        persist_reg_score_base();
+        // The totals include the 1st half, so the saved base does too, even while a
+        // deferred restore is queued: a map change wipes that task before it sets one.
+        persist_h2_and_reg_base(allies, axis, h1t2, h1t1);
     } else {
         // A stale H2 row would make the restore path treat half 1 as a finished match
         set_localinfo(LOCALINFO_H2_SCORES, "");
