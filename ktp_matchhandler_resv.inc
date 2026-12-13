@@ -910,6 +910,8 @@ stock resv_register() {
         "[TEST-MODE] <file in datadir> - parse a reservation feed body from a file");
     register_concmd("amx_ktp_test_resv_now", "cmd_test_resv_now", ADMIN_RCON,
         "[TEST-MODE] <epoch|0> - set the reservation clock (0 = real time)");
+    register_concmd("amx_ktp_test_resv_gate", "cmd_test_resv_gate", ADMIN_RCON,
+        "[TEST-MODE] <12man|scrim> [command|menu] - ask the pickup gate whether that start is allowed now");
 #endif
 }
 
@@ -1206,6 +1208,31 @@ public cmd_test_resv_now(id) {
     read_argv(1, arg, charsmax(arg));
     g_resvTestNow = str_to_num(arg);
     console_print(id, "KTP_TEST_RESV_NOW: now=%d", resv_now());
+    return PLUGIN_HANDLED;
+}
+
+// The same resv_gate the .12man/.scrim command and menu call first, so its answer is the
+// one a player would get. Go-live is left out: its refusal tears down a pending match.
+public cmd_test_resv_gate(id) {
+    if (!(get_user_flags(id) & ADMIN_RCON)) return PLUGIN_HANDLED;
+    new typeArg[16], phase[16];
+    read_argv(1, typeArg, charsmax(typeArg));
+    read_argv(2, phase, charsmax(phase));
+    new MatchType:type;
+    if (equali(typeArg, "12man")) type = MATCH_TYPE_12MAN;
+    else if (equali(typeArg, "scrim")) type = MATCH_TYPE_SCRIM;
+    else {
+        console_print(id, "KTP_TEST_RESV_GATE: ERROR bad_type=%s", typeArg);
+        return PLUGIN_HANDLED;
+    }
+    if (!phase[0]) copy(phase, charsmax(phase), "command");
+    if (!equal(phase, "command") && !equal(phase, "menu")) {
+        console_print(id, "KTP_TEST_RESV_GATE: ERROR bad_phase=%s", phase);
+        return PLUGIN_HANDLED;
+    }
+    new allowed = resv_gate(0, type, phase);
+    console_print(id, "KTP_TEST_RESV_GATE: allowed=%d type=%s phase=%s mode=%d now=%d",
+        allowed, typeArg, phase, resv_mode(), resv_now());
     return PLUGIN_HANDLED;
 }
 #endif

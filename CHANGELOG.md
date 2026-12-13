@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Test-mode only: `amx_ktp_test_resv_gate <12man|scrim> [command|menu]`.** Calls the
+  reservation pickup gate (`resv_gate`) for that type and prints whether the start is
+  allowed, so Tier 2 can prove a block refuses a pickup, an expired block allows it, and
+  audit mode logs `RESV_WOULD_REFUSE` but allows. Compiled only with `KTP_TEST_MODE`; the
+  production build is unchanged. Ships in the first release after 0.10.203.
+
 ---
 
 ## [0.10.203] - 2026-12-11

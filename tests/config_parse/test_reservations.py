@@ -279,8 +279,9 @@ def _test_mode_lines() -> set[int]:
 def test_test_mode_hooks_stay_out_of_production() -> None:
     inside = _test_mode_lines()
     lines = INC.splitlines()
-    for name in ("cmd_test_resv_load", "cmd_test_resv_now", "g_resvTestNow", "g_resvTestLoaded",
-                 "amx_ktp_test_resv_load", "amx_ktp_test_resv_now"):
+    for name in ("cmd_test_resv_load", "cmd_test_resv_now", "cmd_test_resv_gate",
+                 "g_resvTestNow", "g_resvTestLoaded",
+                 "amx_ktp_test_resv_load", "amx_ktp_test_resv_now", "amx_ktp_test_resv_gate"):
         hits = [n for n, l in enumerate(lines) if re.search(rf"\b{name}\b", l)]
         assert hits, name
         assert all(n in inside for n in hits), name
@@ -292,3 +293,11 @@ def test_the_example_ini_carries_no_secret() -> None:
     assert set(keys) == {"feed_url", "feed_secret", "handoff_url", "handoff_secret"}
     assert keys["feed_secret"] == "__PLACEHOLDER__"
     assert keys["feed_url"].startswith("https://")
+
+
+def test_the_gate_test_hook_calls_the_production_gate() -> None:
+    body = _body(INC, "public cmd_test_resv_gate(id) {")
+    assert "resv_gate(0, type, phase)" in body
+    # The hook must not decide anything itself, or a pass would prove the hook, not the gate.
+    assert "resv_decide" not in body and "RESV_REFUSE" not in body
+    assert "golive" not in body
