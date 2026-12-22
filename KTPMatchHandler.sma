@@ -3150,8 +3150,13 @@ stock load_ac_config() {
 
 #if defined HAS_CURL
 
+// The batches ac_callback answers for, and what each request carries to it.
+enum { AC_BATCH_TIMELINE, AC_BATCH_AIM, AC_BATCH_FIRE };
+new const AC_BATCH_ENDPOINTS[][] = { "weapon-timeline-batch", "aim-geometry-batch", "weapon-fire-batch" };
+enum _:AcBatchRequest { AC_BATCH_KIND, AC_BATCH_BYTES };
+
 // Shared callback for AC API calls. Same pattern as discord_callback — logs outcome, cleans handle.
-public ac_callback(CURL:curl, CURLcode:code) {
+public ac_callback(CURL:curl, CURLcode:code, const request[]) {
     if (code != CURLE_OK) {
         new error[128];
         curl_easy_strerror(code, error, charsmax(error));
@@ -3159,6 +3164,13 @@ public ac_callback(CURL:curl, CURLcode:code) {
     } else {
         new httpCode;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, httpCode);
+        // Compared with what went out, because amxxcurl can cut a long body without an error.
+        new Float:sent;
+        curl_easy_getinfo(curl, CURLINFO_SIZE_UPLOAD, sent);
+        if (floatround(sent) < request[AC_BATCH_BYTES]) {
+            log_ktp("event=AC_ERROR reason='body_cut' endpoint=%s built=%d sent=%d http=%d",
+                AC_BATCH_ENDPOINTS[request[AC_BATCH_KIND]], request[AC_BATCH_BYTES], floatround(sent), httpCode);
+        }
         if (httpCode >= 200 && httpCode < 300) {
             log_ktp("event=AC_HTTP_OK http=%d", httpCode);
         } else {
@@ -4596,7 +4608,10 @@ stock send_ac_weapon_timeline_batch() {
         matchId, swEmitted, hitEmitted, g_swCount, g_hitCount,
         g_swCount - swEmitted, g_hitCount - hitEmitted, g_swDropped, g_hitDropped, pos);
 
-    new performRc = curl_easy_perform(curl, "ac_callback");
+    new request[AcBatchRequest];
+    request[AC_BATCH_KIND] = AC_BATCH_TIMELINE;
+    request[AC_BATCH_BYTES] = pos;
+    new performRc = curl_easy_perform(curl, "ac_callback", request, sizeof(request));
     if (performRc != 0) ktp_curl_not_started(curl, "ac_callback", performRc);
 
     timeline_buffers_drain();
@@ -4737,7 +4752,10 @@ stock send_ac_aim_geometry_batch() {
             truncated, pos, buflen);
     }
 
-    new performRc = curl_easy_perform(curl, "ac_callback");
+    new request[AcBatchRequest];
+    request[AC_BATCH_KIND] = AC_BATCH_AIM;
+    request[AC_BATCH_BYTES] = pos;
+    new performRc = curl_easy_perform(curl, "ac_callback", request, sizeof(request));
     if (performRc != 0) ktp_curl_not_started(curl, "ac_callback", performRc);
 }
 
@@ -4870,7 +4888,10 @@ stock send_ac_weapon_fire_batch() {
             matchId, shotsEmitted, truncShots, g_fireCount);
     }
 
-    new performRc = curl_easy_perform(curl, "ac_callback");
+    new request[AcBatchRequest];
+    request[AC_BATCH_KIND] = AC_BATCH_FIRE;
+    request[AC_BATCH_BYTES] = pos;
+    new performRc = curl_easy_perform(curl, "ac_callback", request, sizeof(request));
     if (performRc != 0) ktp_curl_not_started(curl, "ac_callback", performRc);
 
     fire_batch_reset();

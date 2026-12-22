@@ -49,8 +49,8 @@ def test_announce_uses_a_dedicated_callback() -> None:
 
 def test_shared_callback_is_still_used_by_the_other_ac_posts() -> None:
     """Negative control: splitting the announce out must not orphan ac_callback."""
-    assert 'curl_easy_perform(curl, "ac_callback")' in SOURCE
-    assert "public ac_callback(CURL:curl, CURLcode:code)" in SOURCE
+    assert 'curl_easy_perform(curl, "ac_callback", ' in SOURCE
+    assert "public ac_callback(CURL:curl, CURLcode:code, const request[])" in SOURCE
 
 
 def test_every_announce_outcome_names_the_match_and_the_endpoint() -> None:
