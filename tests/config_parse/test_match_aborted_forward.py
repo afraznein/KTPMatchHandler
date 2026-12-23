@@ -43,6 +43,7 @@ def test_fired_from_exactly_the_ruled_exits() -> None:
     calls = re.findall(r'fire_match_aborted\([^;]*\);', SOURCE)
     calls = [c for c in calls if "const matchId[]" not in c]
     assert calls == [
+        'fire_match_aborted(g_matchId, g_matchMap, "abandoned_pending");',
         'fire_match_aborted(g_matchId, savedMatchMap, "abandoned_pending");',
         'fire_match_aborted(g_matchId, savedMap, "abandoned_regulation");',
         'fire_match_aborted(g_matchId, savedMap, "abandoned_ot");',

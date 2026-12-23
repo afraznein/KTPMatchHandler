@@ -108,6 +108,7 @@ class WatchdogSim(Sim):
         self._funcs["process_second_half_end_changelevel"] = None
         self._funcs["process_ot_round_end_changelevel"] = None
         self._funcs["handle_first_half_end"] = None
+        self._funcs["pending_match_has_players"] = None
         self.stay_tied = False
 
     def native(self, name, args):
@@ -119,6 +120,8 @@ class WatchdogSim(Sim):
         if name == "process_second_half_end_changelevel":
             self.g["g_matchLive"] = False
             return 0
+        if name in ("handoff_active", "pending_match_has_players"):
+            return int(name == "pending_match_has_players")   # someone is there, so it reloads
         if name == "process_ot_round_end_changelevel":
             if not self.stay_tied:
                 self.g["g_matchLive"] = False

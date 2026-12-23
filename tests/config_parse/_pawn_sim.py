@@ -104,7 +104,7 @@ class Source:
                     init, float(init) if "." in init else int(init) if re.fullmatch(r"-?\d+", init) else 0)
 
     def function(self, name: str):
-        m = re.search(rf"^(?:public|stock) (?:bool:|Float:)?{name}\((?P<params>[^)]*)\)\s*\{{",
+        m = re.search(rf"^(?:public|stock) (?:(?:bool|Float):\s*)?{name}\((?P<params>[^)]*)\)\s*\{{",
                       self.code, re.M)
         if m is None:
             return None

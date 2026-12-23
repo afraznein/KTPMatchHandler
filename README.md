@@ -35,7 +35,7 @@ A feature-rich AMX ModX plugin providing structured match workflows, ReAPI-power
 
 ### HLTV Recording Integration (v0.10.4+)
 - **Automatic Demo Recording**: [KTPHLTVRecorder](https://github.com/afraznein/KTPHLTVRecorder) hooks into match events
-- **Always-On Recording (1.7.0+)**: HLTV records continuously via its own config; the data-server renamer names demos `<type>_<matchid>_<half>` from the `ktp_match_start`/`ktp_match_end` forwards this plugin fires; a second-half `.cancel`, `.forcereset`, a pending second half dropped by a map change, or an OT round cut off by one closes the window through `ktp_match_aborted` (v0.10.188+; map-change abandon v0.10.189+; OT abandon v0.10.191+), which stats consumers do not see as a finished match. Consumer plugins `#include <ktp_matchhandler>` for the forward signatures
+- **Always-On Recording (1.7.0+)**: HLTV records continuously via its own config; the data-server renamer names demos `<type>_<matchid>_<half>` from the `ktp_match_start`/`ktp_match_end` forwards this plugin fires; a second-half `.cancel`, `.forcereset`, a pending second half dropped by a map change, a second-half or OT ready-up with no players left when the timelimit runs out, or an OT round cut off by a map change closes the window through `ktp_match_aborted` (v0.10.188+; map-change abandon v0.10.189+; OT abandon v0.10.191+), which stats consumers do not see as a finished match. Consumer plugins `#include <ktp_matchhandler>` for the forward signatures
 - **Match Events**: KTPHLTVRecorder consumes the forwards and announces recording state in chat
 
 ### Advanced Pause System (ReAPI Native)
