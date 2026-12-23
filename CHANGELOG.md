@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A match everyone left at halftime closes at the next map timelimit instead of staying
+  pending until the nightly restart.** When the timelimit runs out on a 2nd-half or OT
+  ready-up, the map still reloads with the match pending if anyone is there to play it: a
+  client on Allies or Axis, a rostered player in any state, or anyone still loading in. The
+  HLTV proxy and unrostered spectators do not count. With none of those, the match closes as
+  abandoned and the map rotates. A half being moved to another server is left to its own
+  deadline.
+  - It closes with no result: `KTP_MATCH_END` with status `abandoned_pending` (or
+    `abandoned_ot<N>`), the AC API match end, then `ktp_match_aborted` reason
+    `abandoned_pending` (or `abandoned_ot`). `ktp_match_end` does not fire. The 1st half's
+    stats were flushed at halftime and are kept, and all `_ktp_*` localinfo is cleared.
+  - The Discord embed reads "MATCH ABANDONED at halftime" with the 1st-half score. While a
+    2nd half is pending, its Scores field now shows the 1st half instead of "In Progress".
+  - Logged as `event=PFN_CHANGELEVEL_CLOSE_EMPTY`.
+
 ### Added
 
 - **A batch request that went out shorter than it was built is logged as an error.**

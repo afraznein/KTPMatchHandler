@@ -988,6 +988,13 @@ public OnPfnChangeLevel(const map[], const landmark[]) {
 
         // g_secondHalfPending also marks an OT ready-up. The played halves are a
         // result worth keeping, and cancelling here lost them at the next map load.
+        // With nobody left to play it, it closes here instead of reloading forever. A
+        // half being moved to another server is empty on purpose and has its own deadline.
+        if (g_secondHalfPending && g_matchMap[0] && !handoff_active() && !pending_match_has_players()) {
+            close_empty_pending_match(map);
+            arm_changelevel_watchdog(map);
+            return HC_CONTINUE;
+        }
         if (g_secondHalfPending && g_matchMap[0]) {
             log_amx("[KTP] WARNING: Timelimit expired during %s ready-up — reloading %s, match stays pending",
                     g_inOvertime ? "OT" : "2nd half", g_matchMap);
@@ -1052,6 +1059,55 @@ public OnPfnChangeLevel(const map[], const landmark[]) {
     g_changeLevelHandledTime = get_gametime();
 
     return dispatch_changelevel_match_end(map, true);
+}
+
+// Whether this client keeps a 2nd-half or OT ready-up alive: anyone still loading in,
+// anyone on a team, and a rostered player even while spectating.
+stock holds_pending_match(id) {
+    if (is_user_hltv(id)) return 0;
+    if (is_user_connecting(id)) return 1;
+    if (!is_user_connected(id)) return 0;
+    return (on_match_team(id) || get_player_roster_team(id) > 0) ? 1 : 0;
+}
+
+stock pending_match_has_players() {
+    for (new id = 1; id <= MaxClients; id++) {
+        if (holds_pending_match(id)) return 1;
+    }
+    return 0;
+}
+
+// A ready-up everyone left has no result, so it closes as aborted, never through
+// ktp_match_end. The halves already played were flushed when they ended.
+stock close_empty_pending_match(const nextMap[]) {
+    log_amx("[KTP] No players left during %s ready-up — closing match %s as abandoned",
+            g_inOvertime ? "OT" : "2nd half", g_matchId);
+    log_ktp("event=PFN_CHANGELEVEL_CLOSE_EMPTY match_id=%s map=%s next=%s inOT=%d otRound=%d h1=%d-%d",
+            g_matchId, g_matchMap, nextMap, g_inOvertime, g_otRound, g_firstHalfScore[1], g_firstHalfScore[2]);
+
+    if (g_inOvertime) {
+        // The scoreboard still holds the round before; without this the embed
+        // shows that round's score against the one nobody played.
+        g_otScoreBase[1] = g_matchScore[1];
+        g_otScoreBase[2] = g_matchScore[2];
+        new mode[8], savedMap[32];
+        formatex(mode, charsmax(mode), "ot%d", g_otRound);
+        copy(savedMap, charsmax(savedMap), g_matchMap);
+        finalize_abandoned_match(mode, savedMap);
+    } else {
+        ktp_match_teardown_notify(g_matchId, g_matchMap, "h2_pending_abandoned", "status", "abandoned_pending");
+        fire_match_aborted(g_matchId, g_matchMap, "abandoned_pending");
+        #if defined HAS_CURL
+        new abandonedStatus[128];
+        formatex(abandonedStatus, charsmax(abandonedStatus), "MATCH ABANDONED at halftime - 1st half: %s %d - %d %s",
+                g_team1Name, g_firstHalfScore[1], g_firstHalfScore[2], g_team2Name);
+        send_match_embed_update(abandonedStatus);
+        #endif
+    }
+
+    clear_competitive_match_flags("empty_pending_close");
+    h2_pending_state_clear("empty_pending_close");
+    clear_discord_match_identity();
 }
 
 // Shared match-end dispatch for OnChangeLevel + OnPfnChangeLevel.
