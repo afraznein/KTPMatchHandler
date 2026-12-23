@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **A batch request that went out shorter than it was built is logged as an error.**
+  amxxcurl through 1.4.1 cuts a request body at 16,383 bytes without an error, and the only
+  sign was a later `AC_HTTP_ERROR http=400` that named neither the endpoint nor the size.
+  `ac_callback` now compares the bytes sent with the bytes built and logs
+  `event=AC_ERROR reason='body_cut' endpoint=... built=... sent=... http=...`. This reports
+  the cut; the fix is in KTPAMXXCurl.
 - **Test-mode only: `amx_ktp_test_resv_gate <12man|scrim> [command|menu]`.** Calls the
   reservation pickup gate (`resv_gate`) for that type and prints whether the start is
   allowed, so Tier 2 can prove a block refuses a pickup, an expired block allows it, and
