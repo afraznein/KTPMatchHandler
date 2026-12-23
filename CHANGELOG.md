@@ -21,8 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
     `abandoned_ot<N>`), the AC API match end, then `ktp_match_aborted` reason
     `abandoned_pending` (or `abandoned_ot`). `ktp_match_end` does not fire. The 1st half's
     stats were flushed at halftime and are kept, and all `_ktp_*` localinfo is cleared.
-  - The Discord embed reads "MATCH ABANDONED at halftime" with the 1st-half score. While a
-    2nd half is pending, its Scores field now shows the 1st half instead of "In Progress".
+  - The Discord embed reads "MATCH ABANDONED at halftime" with the 1st-half score. Its
+    Scores field shows the 1st half instead of "In Progress", as do the embeds sent while a
+    2nd half moves to another server. The one posted as the 1st half ends is unchanged.
   - Logged as `event=PFN_CHANGELEVEL_CLOSE_EMPTY`.
 
 ### Added
