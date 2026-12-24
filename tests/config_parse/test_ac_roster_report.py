@@ -399,7 +399,8 @@ def test_the_full_worst_case_reply_fits_the_derived_buffer() -> None:
 
     row = (
         '{"steamId":"%s","active":false,"clientVersion":"%s",'
-        '"lastSeenSecondsAgo":%s,"endedGracefully":false,"captureBlind":false}'
+        '"lastSeenSecondsAgo":%s,"endedGracefully":false,"captureBlind":false,'
+        '"gameSeen":false}'
         % ("i" * id_bytes, "v" * cver, "9" * lastseen)
     )
     rendered = '{"ttlSeconds":90,"sessions":[' + ",".join([row] * max_ids) + "]}"
@@ -905,7 +906,9 @@ def test_the_not_live_list_reaches_admins_only() -> None:
 
     render = _function_body("stock ac_roster_render(")
     calls = re.findall(r'ac_roster_tell_admins\(\s*"[^"]+"\s*,\s*(\w+)\s*,\s*(\w+)\s*\)', render)
-    assert calls == [("noneIds", "noneNum")], "the admin list carries the not-live, once"
+    assert calls == [("noneIds", "noneNum"), ("unseenIds", "unseenNum")], (
+        "the admin lists carry the not-live and the not-yet-seen, once each"
+    )
     admin_at = render.index("ac_roster_tell_admins(")
     assert render.index("AC_ROSTER_ECHO_MISMATCH") < admin_at, "a broken reply names nobody"
     assert render.index('"Not being listed is not proof') < admin_at, (
@@ -932,7 +935,7 @@ def test_every_on_team_player_gets_one_log_line_behind_the_gate() -> None:
         fmt for fmt in re.findall(r'log_ktp\(\s*"((?:\^"|[^"\n])*)"', render)
         if "event=AC_ROSTER_PLAYER " in fmt
     )
-    for field in ("match_id=", "steamid=", "state=", "slot="):
+    for field in ("match_id=", "steamid=", "state=", "slot=", "game_seen="):
         assert field in player, f"AC_ROSTER_PLAYER omits {field!r}"
     at = render.index("event=AC_ROSTER_PLAYER ")
     assert render.index("AC_ROSTER_ECHO_MISMATCH") < at
