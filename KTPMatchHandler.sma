@@ -3481,6 +3481,9 @@ stock ac_roster_announce_unavailable() {
 // lists are capped and the remainder is counted. Two lines carry a full team; only
 // a 24-plus-player scrim ever sees the "+N more".
 #define AC_ROSTER_MAX_LINES 2
+#define AC_ROSTER_WRAP 132
+// The 190 chat width less "[KTP] ", the space after the label, the newline and " (+99 more)".
+#define AC_ROSTER_LABEL_AND_NAMES 171
 
 // What the reply said about one submitted id, and what its slot held when it landed.
 #define AC_ROW_NO_SESSION 0
@@ -3499,9 +3502,11 @@ stock ac_roster_announce_unavailable() {
 stock ac_roster_announce_names(target, const label[], const ids[], count) {
     new line[160], name[32];
     new idx = 0, lines = 0;
+    // A long label takes its extra width out of the names; a short one leaves the wrap alone.
+    new wrap = min(AC_ROSTER_WRAP, AC_ROSTER_LABEL_AND_NAMES - strlen(label));
     for (new i = 0; i < count; i++) {
         get_user_name(ids[i], name, charsmax(name));
-        if (idx > 0 && idx + strlen(name) + 2 > 130) {
+        if (idx > 0 && idx + strlen(name) + 2 > wrap) {
             if (lines + 1 >= AC_ROSTER_MAX_LINES) {
                 formatex(line[idx], charsmax(line) - idx, " (+%d more)", count - i);
                 break;

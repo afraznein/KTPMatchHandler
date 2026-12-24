@@ -40,7 +40,7 @@ typedef wchar_t cell;
 #define ADMIN_RCON 1
 #define print_chat 3
 #define charsmax(a) ((int)(sizeof(a) / sizeof((a)[0])) - 1)
-struct Player { bool connected = false, admin = false; std::wstring authid, name; } players_[64];
+struct Player { bool connected = false, admin = false, bot = false, hltv = false; std::wstring authid, name; } players_[64];
 static int put(cell* out, int max, const std::wstring& s) {
     int n = 0;
     for (; n < max && n < (int)s.size(); n++) out[n] = s[n];
@@ -73,9 +73,14 @@ static bool is_user_connected(int id) { return players_[id].connected; }
 static int get_user_authid(int id, cell* o, int max) { return put(o, max, players_[id].authid); }
 static int get_user_name(int id, cell* o, int max) { return put(o, max, players_[id].name); }
 static int get_user_flags(int id) { return players_[id].admin ? ADMIN_RCON : 0; }
-static void get_players(cell* o, cell& n, const cell*) {
+static int min(int a, int b) { return a < b ? a : b; }
+static void get_players(cell* o, cell& n, const cell* flags) {
     n = 0;
-    for (int i = 1; i < 64; i++) if (players_[i].connected) o[n++] = i;
+    for (int i = 1; i < 64; i++) {
+        const Player& p = players_[i];
+        if (!p.connected || (p.bot && wcschr(flags, L'c')) || (p.hltv && wcschr(flags, L'h'))) continue;
+        o[n++] = i;
+    }
 }
 static bool g_matchLive = true;
 static cell g_matchId[64] = L"m1", g_acRosterMatchId[64] = L"m1";
@@ -89,10 +94,12 @@ int main() {
     for (int i = 0; i < count; i++) {
         std::getline(std::cin, line);
         std::istringstream in(line);
-        int slot, admin, asked; std::string sent, now, name;
-        in >> slot >> admin >> asked >> sent >> now >> name;
+        int slot, admin, asked; std::string sent, now, name, kind;
+        in >> slot >> admin >> asked >> sent >> now >> name >> kind;
         players_[slot].connected = now != "-";
         players_[slot].admin = admin;
+        players_[slot].bot = kind == "bot";
+        players_[slot].hltv = kind == "hltv";
         players_[slot].authid = std::wstring(now.begin(), now.end());
         players_[slot].name = std::wstring(name.begin(), name.end());
         if (!asked) continue;
@@ -186,7 +193,7 @@ def reply(rows) -> str:
 
 
 def run(exe: str, players, body: str) -> list[str]:
-    """players: (slot, admin, asked, id sent, id in the slot now or '-', name)."""
+    """players: (slot, admin, asked, id sent, id in the slot now or '-', name[, 'bot' or 'hltv'])."""
     lines = [str(len(players))] + [" ".join(str(int(f) if isinstance(f, bool) else f) for f in p) for p in players]
     done = subprocess.run([exe], input="\n".join(lines) + "\n" + body, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[:4000]
@@ -256,6 +263,34 @@ def test_each_answer_stays_with_its_own_player(render) -> None:
     rows = [dict(reversed(list(r.items()))) for r in reversed(rows)]
     out = run(render, players, reply(rows))
     assert [line for line in out if "game not seen" in line] == [f"TO20 [KTP] {SEEN_LABEL} P4, P0"]
+    logged = dict(re.findall(r"steamid=(\S+) .* game_seen=(\w+)$", "\n".join(out), re.M))
+    assert logged == {sid(0): "no", sid(1): "yes", sid(2): "unknown", sid(3): "unknown", sid(4): "no"}
+
+
+def test_a_bot_or_the_hltv_proxy_is_never_sent_the_admin_lists(render) -> None:
+    """Both can carry admin flags, and neither is somebody to tell."""
+    players = [(1, False, True, sid(1), sid(1), "Pat"), (2, False, True, sid(2), sid(2), "Sam"), ADMIN,
+               (21, True, False, "x", "BOT", "Bot", "bot"), (22, True, False, "x", "HLTV", "Proxy", "hltv")]
+    out = run(render, players, reply([row(sid(1), False), row(sid(2), active=False)]))
+    assert [line.split()[0] for line in out if line.startswith("TO")] == ["TO20", "TO20"]
+
+
+def test_only_the_long_label_wraps_early(render, tmp_path) -> None:
+    """The same names through a flat wrap for every list: all but the new list must match."""
+    label_wrap = "min(AC_ROSTER_WRAP, AC_ROSTER_LABEL_AND_NAMES - strlen(label))"
+    assert SOURCE.count(label_wrap) == 1
+    flat = build(SOURCE.replace(label_wrap, "132"), tmp_path)
+    early = 0
+    for width in range(3, 32):
+        for blind in (False, True):
+            players = [(i + 1, False, True, sid(i), sid(i), f"{i:02d}".ljust(width, "n")) for i in range(32)]
+            # The last ones are not live, so both admin lists print too.
+            players[0] = (1, True, *players[0][2:])
+            body = reply([row(sid(i), False, active=i < 20, blind=blind) for i in range(32)])
+            ours, theirs = run(render, players, body), run(flat, players, body)
+            assert [x for x in ours if SEEN_LABEL not in x] == [x for x in theirs if SEEN_LABEL not in x]
+            early += ours != theirs
+    assert early, "no width reached the difference, so the comparison proved nothing"
 
 
 def test_a_reply_that_breaks_the_contract_says_nothing_about_anyone(render) -> None:

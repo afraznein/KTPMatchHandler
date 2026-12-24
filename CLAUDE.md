@@ -244,8 +244,8 @@ admin connected, nothing goes to chat. ⛔ **Never pass that list target `0` or 
 reaches client 0. A not-live player is named only if his slot still holds the same authid.
 A second admin-only list, `AC live, game not seen yet (admins only):`, names players with a live
 session whose row says `gameSeen: false`. ⛔ **Only a literal `false` is a "no".** `null` and an absent
-field are unknown and must show nothing. The value can lag, so it is information, never an alarm:
-nothing may gate, warn a player or act on it, and it must never be worded as "not playing".
+field are unknown and must show nothing. It is information only; nothing acts on it, and it must
+never be worded as "not playing".
 ⚠️ **No Discord copy, on purpose:** `send_discord_admin_embed()` posts to the ops channel and falls
 back to the competitive match channel when that is unset, so it cannot promise an admin-only audience.
 
