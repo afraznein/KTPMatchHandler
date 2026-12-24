@@ -191,7 +191,7 @@ new g_acLiveBody[AC_LIVE_BODY_MAX + 1];
 // the old estimate would have refused every one of them. clientVersion is
 // client-supplied and unbounded, so a body that still fills this is reported as
 // truncated and the reading refused, never read as a short roster.
-#define AC_ROSTER_ROW_LITERAL_BYTES 115
+#define AC_ROSTER_ROW_LITERAL_BYTES 132
 #define AC_ROSTER_CLIENTVER_BYTES 48
 #define AC_ROSTER_LASTSEEN_BYTES 10
 #define AC_ROSTER_ROW_FIELD_BYTES (AC_ROSTER_CLIENTVER_BYTES + AC_ROSTER_LASTSEEN_BYTES)
@@ -3481,11 +3481,17 @@ stock ac_roster_announce_unavailable() {
 // lists are capped and the remainder is counted. Two lines carry a full team; only
 // a 24-plus-player scrim ever sees the "+N more".
 #define AC_ROSTER_MAX_LINES 2
+#define AC_ROSTER_WRAP 132
+// The 190 chat width less "[KTP] ", the space after the label, the newline and " (+99 more)".
+#define AC_ROSTER_LABEL_AND_NAMES 171
 
 // What the reply said about one submitted id, and what its slot held when it landed.
 #define AC_ROW_NO_SESSION 0
 #define AC_ROW_LIVE 1
 #define AC_ROW_BLIND 2
+#define AC_SEEN_UNKNOWN 0
+#define AC_SEEN_YES 1
+#define AC_SEEN_NO 2
 #define AC_SLOT_PRESENT 0
 #define AC_SLOT_LEFT 1
 #define AC_SLOT_CHANGED 2
@@ -3496,9 +3502,11 @@ stock ac_roster_announce_unavailable() {
 stock ac_roster_announce_names(target, const label[], const ids[], count) {
     new line[160], name[32];
     new idx = 0, lines = 0;
+    // A long label takes its extra width out of the names; a short one leaves the wrap alone.
+    new wrap = min(AC_ROSTER_WRAP, AC_ROSTER_LABEL_AND_NAMES - strlen(label));
     for (new i = 0; i < count; i++) {
         get_user_name(ids[i], name, charsmax(name));
-        if (idx > 0 && idx + strlen(name) + 2 > 132) {
+        if (idx > 0 && idx + strlen(name) + 2 > wrap) {
             if (lines + 1 >= AC_ROSTER_MAX_LINES) {
                 formatex(line[idx], charsmax(line) - idx, " (+%d more)", count - i);
                 break;
@@ -3519,8 +3527,8 @@ stock ac_roster_print_line(target, const label[], const line[]) {
     else announce_all("%s %s", label, line);
 }
 
-// Per admin and never to client 0: naming who is not running the client in open
-// chat is accusation-adjacent, so this list exists only for ADMIN_RCON holders.
+// Per admin and never to client 0: naming who is not running the client, or whose game
+// it has not seen, is accusation-adjacent in open chat, so only ADMIN_RCON holders see it.
 stock ac_roster_tell_admins(const label[], const ids[], count) {
     new players[MAX_PLAYERS], num;
     get_players(players, num, "ch");
@@ -3552,16 +3560,18 @@ stock ac_roster_render(httpCode, bytes) {
     }
 
     new bool:listed[AC_LIVE_MAX_IDS];
-    new rowState[AC_LIVE_MAX_IDS], rowSlot[AC_LIVE_MAX_IDS];
+    new rowState[AC_LIVE_MAX_IDS], rowSlot[AC_LIVE_MAX_IDS], rowSeen[AC_LIVE_MAX_IDS];
     for (new i = 0; i < g_acLiveNum; i++) {
         listed[i] = false;
         rowState[i] = AC_ROW_NO_SESSION;
         rowSlot[i] = AC_SLOT_PRESENT;
+        rowSeen[i] = AC_SEEN_UNKNOWN;
     }
 
     new liveIds[AC_LIVE_MAX_IDS], liveNum = 0;
     new blindIds[AC_LIVE_MAX_IDS], blindNum = 0;
     new noneIds[AC_LIVE_MAX_IDS], noneNum = 0;
+    new unseenIds[AC_LIVE_MAX_IDS], unseenNum = 0;
     new rows = 0, objects = 0, echoed = 0;
     new ordinalOff = 0, notConnected = 0, authidChanged = 0;
     new blindUnparsed = 0, activeMissing = 0;
@@ -3635,6 +3645,12 @@ stock ac_roster_render(httpCode, bytes) {
         new bool:activeFalse = (contain(g_acRosterBody[objStart], "^"active^":false") != -1);
         if (!activeTrue && !activeFalse) activeMissing++;
 
+        // Optional on the wire, so an absent key is not a fault. Only a literal false is a
+        // "no"; null, absent and any other spelling are unknown.
+        new seen = AC_SEEN_UNKNOWN;
+        if (contain(g_acRosterBody[objStart], "^"gameSeen^":true") != -1) seen = AC_SEEN_YES;
+        else if (contain(g_acRosterBody[objStart], "^"gameSeen^":false") != -1) seen = AC_SEEN_NO;
+
         g_acRosterBody[objEnd] = saved;
         p = (g_acRosterBody[objEnd] == '}') ? objEnd + 1 : objEnd;
 
@@ -3651,6 +3667,7 @@ stock ac_roster_render(httpCode, bytes) {
         if (hit == -1) continue;
         echoed++;
         listed[hit] = true;
+        rowSeen[hit] = seen;
         // Submission order is promised and matching by string does not need it, so a
         // disagreement is logged rather than acted on.
         if (hit != row) ordinalOff++;
@@ -3685,6 +3702,7 @@ stock ac_roster_render(httpCode, bytes) {
 
         if (blindTrue) blindIds[blindNum++] = g_acLiveSlots[hit];
         else liveIds[liveNum++] = g_acLiveSlots[hit];
+        if (seen == AC_SEEN_NO) unseenIds[unseenNum++] = g_acLiveSlots[hit];
     }
 
     new matched = liveNum + blindNum;
@@ -3753,12 +3771,14 @@ stock ac_roster_render(httpCode, bytes) {
     }
 
     // Behind the gate, so a broken reply never yields a claim about anyone. state is
-    // the reply's answer for the id; slot says whether chat could still name him.
+    // the reply's answer for the id; slot says whether chat could still name him; game_seen
+    // is last so a reader keyed on the older fields still matches.
     for (new i = 0; i < g_acLiveNum; i++) {
-        log_ktp("event=AC_ROSTER_PLAYER match_id=%s steamid=%s state=%s slot=%s",
+        log_ktp("event=AC_ROSTER_PLAYER match_id=%s steamid=%s state=%s slot=%s game_seen=%s",
             g_acRosterMatchId, g_acLiveIds[i],
             rowState[i] == AC_ROW_LIVE ? "live" : (rowState[i] == AC_ROW_BLIND ? "capture_blind" : "no_session"),
-            rowSlot[i] == AC_SLOT_PRESENT ? "present" : (rowSlot[i] == AC_SLOT_LEFT ? "left" : "changed"));
+            rowSlot[i] == AC_SLOT_PRESENT ? "present" : (rowSlot[i] == AC_SLOT_LEFT ? "left" : "changed"),
+            rowSeen[i] == AC_SEEN_YES ? "yes" : (rowSeen[i] == AC_SEEN_NO ? "no" : "unknown"));
     }
 
     announce_all("Anti-cheat check at go-live: %d of %d players on teams have a live AC session.",
@@ -3768,6 +3788,7 @@ stock ac_roster_render(httpCode, bytes) {
     if (truncated) announce_all("The roster reply was longer than this list can hold, so the list above may be short.");
     announce_all("Not being listed is not proof: the roster refreshes every 30s, so a client started in the last minute can read as absent.");
     if (noneNum > 0) ac_roster_tell_admins("No live AC session (admins only):", noneIds, noneNum);
+    if (unseenNum > 0) ac_roster_tell_admins("AC live, game not seen yet (admins only):", unseenIds, unseenNum);
 }
 
 public ac_roster_callback(CURL:curl, CURLcode:code) {

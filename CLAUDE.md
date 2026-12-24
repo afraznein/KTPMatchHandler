@@ -242,14 +242,19 @@ holder with `client_print(id, ...)`, through the same `ac_roster_announce_names(
 admin connected, nothing goes to chat. ⛔ **Never pass that list target `0` or route it through
 `announce_all`** — the tests assert the public labels never name absence and the admin helper never
 reaches client 0. A not-live player is named only if his slot still holds the same authid.
+A second admin-only list, `AC live, game not seen yet (admins only):`, names players with a live
+session whose row says `gameSeen: false`. ⛔ **Only a literal `false` is a "no".** `null` and an absent
+field are unknown and must show nothing. It is information only; nothing acts on it, and it must
+never be worded as "not playing".
 ⚠️ **No Discord copy, on purpose:** `send_discord_admin_embed()` posts to the ops channel and falls
 back to the competitive match channel when that is unset, so it cannot promise an admin-only audience.
 
 📋 **Per-player audit line, since 0.10.186:** every reading that passes the currency and echo gates
 logs one `event=AC_ROSTER_PLAYER match_id=<id> steamid=<id as sent> state=live|capture_blind|no_session
-slot=present|left|changed` per on-team player. `state` is the API's answer for the id; `slot` is
+slot=present|left|changed game_seen=yes|no|unknown` per on-team player. `state` is the API's answer for the id; `slot` is
 whether chat could still name him (so a `live` row with `slot=left` is absent from the chat list by
-design). A reply that fails either gate logs NO per-player line, so their absence beside an
+design). `game_seen` is the row's `gameSeen` as sent, so beside `state=no_session` it is the ended
+session's last answer; add any later field after it. A reply that fails either gate logs NO per-player line, so their absence beside an
 `AC_ROSTER_ECHO_MISMATCH` or `AC_ROSTER_DISCARDED` is correct. Nothing downstream parses `AC_ROSTER_*`;
 `log_ktp` goes through `log_amx` and the fleet runs `amxx_logging 1`, so these lines live in
 `addons/ktpamx/logs` only; HLStatsX never ingests them, and an empty HLStatsX search is expected.

@@ -399,7 +399,8 @@ def test_the_full_worst_case_reply_fits_the_derived_buffer() -> None:
 
     row = (
         '{"steamId":"%s","active":false,"clientVersion":"%s",'
-        '"lastSeenSecondsAgo":%s,"endedGracefully":false,"captureBlind":false}'
+        '"lastSeenSecondsAgo":%s,"endedGracefully":false,"captureBlind":false,'
+        '"gameSeen":false}'
         % ("i" * id_bytes, "v" * cver, "9" * lastseen)
     )
     rendered = '{"ttlSeconds":90,"sessions":[' + ",".join([row] * max_ids) + "]}"
@@ -813,22 +814,23 @@ def test_the_capped_line_still_fits_the_dod_chat_width() -> None:
     """The binding cap is 190 in UTIL_ClientPrint, which truncates with no strlen
     check -- not announce_all's 192."""
     body = _function_body("stock ac_roster_announce_names(")
-    wrap = re.search(r"idx\s*\+\s*strlen\(name\)\s*\+\s*2\s*>\s*(\d+)", body)
-    assert wrap, "the wrap threshold is not where this test thinks it is"
-    threshold = int(wrap.group(1))
+    assert "idx + strlen(name) + 2 > wrap)" in body, "the wrap is not where this test thinks it is"
+    assert "new wrap = min(AC_ROSTER_WRAP, AC_ROSTER_LABEL_AND_NAMES - strlen(label));" in body
+    widest, shared = int(_define_num("AC_ROSTER_WRAP")), int(_define_num("AC_ROSTER_LABEL_AND_NAMES"))
 
     public = re.findall(r'ac_roster_announce_names\(\s*0\s*,\s*"([^"]+)"', SOURCE)
     admin = re.findall(r'ac_roster_tell_admins\(\s*"([^"]+)"', SOURCE)
     assert public and admin, "both the public and the admin labels must be measured"
-    longest_label = max(len(x) for x in public + admin)
     suffix = len(" (+99 more)")
-    prefix = len("[KTP] ") + longest_label + len(" ") + len("\n")
-    assert threshold + suffix + prefix <= 190, (
-        f"worst-case line is {threshold + suffix + prefix} against the 190-char cap"
-    )
+    for label in public + admin:
+        prefix = len("[KTP] ") + len(label) + len(" ") + len("\n")
+        worst = min(widest, shared - len(label)) + suffix + prefix
+        assert worst <= 190, f"{label!r}: worst-case line is {worst} against the 190-char cap"
+    for label in public:
+        assert shared - len(label) >= widest, f"public list {label!r} wraps early"
 
     line = re.search(r"new line\[(\d+)\]", body)
-    assert line and threshold + suffix < int(line.group(1)), "the line buffer can truncate"
+    assert line and widest + suffix < int(line.group(1)), "the line buffer can truncate"
 
 
 # --------------------------------------------------------------- identity rules
@@ -905,7 +907,9 @@ def test_the_not_live_list_reaches_admins_only() -> None:
 
     render = _function_body("stock ac_roster_render(")
     calls = re.findall(r'ac_roster_tell_admins\(\s*"[^"]+"\s*,\s*(\w+)\s*,\s*(\w+)\s*\)', render)
-    assert calls == [("noneIds", "noneNum")], "the admin list carries the not-live, once"
+    assert calls == [("noneIds", "noneNum"), ("unseenIds", "unseenNum")], (
+        "the admin lists carry the not-live and the not-yet-seen, once each"
+    )
     admin_at = render.index("ac_roster_tell_admins(")
     assert render.index("AC_ROSTER_ECHO_MISMATCH") < admin_at, "a broken reply names nobody"
     assert render.index('"Not being listed is not proof') < admin_at, (
@@ -932,7 +936,7 @@ def test_every_on_team_player_gets_one_log_line_behind_the_gate() -> None:
         fmt for fmt in re.findall(r'log_ktp\(\s*"((?:\^"|[^"\n])*)"', render)
         if "event=AC_ROSTER_PLAYER " in fmt
     )
-    for field in ("match_id=", "steamid=", "state=", "slot="):
+    for field in ("match_id=", "steamid=", "state=", "slot=", "game_seen="):
         assert field in player, f"AC_ROSTER_PLAYER omits {field!r}"
     at = render.index("event=AC_ROSTER_PLAYER ")
     assert render.index("AC_ROSTER_ECHO_MISMATCH") < at

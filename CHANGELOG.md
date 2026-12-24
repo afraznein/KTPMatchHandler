@@ -28,6 +28,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **Admins see who has a live AC session whose game has not been seen yet.** The go-live
+  check reads the live-sessions reply's optional `gameSeen` field. When it is `false` for a
+  player with a live session, each connected `ADMIN_RCON` holder gets
+  `AC live, game not seen yet (admins only):` with the names, after the existing admin list.
+  It is information only; nothing acts on it, and public chat is unchanged. `null` and a
+  missing field mean unknown and show nothing, as does `true`, so an API that does not send
+  the field yet changes nothing in chat.
+- **`AC_ROSTER_PLAYER` ends with `game_seen=yes|no|unknown`.** It is the last field, so the
+  existing ones keep their names and order. `null` and a missing field log as `unknown`.
+- **The live-sessions reply buffer allows for the new field on every row**, at 7,521 cells
+  for a full 32-player server (was 6,977). The new admin list wraps its names two
+  characters earlier so its longer label fits one DoD chat line; every other list wraps as
+  before.
 - **A batch request that went out shorter than it was built is logged as an error.**
   amxxcurl through 1.4.1 cuts a request body at 16,383 bytes without an error, and the only
   sign was a later `AC_HTTP_ERROR http=400` that named neither the endpoint nor the size.
