@@ -203,5 +203,12 @@ def test_an_abandoned_ot_reports_regulation_plus_completed_rounds() -> None:
     assert "otRound, team1Name, soFar1, soFar2, team2Name" in block
 
 
-def test_include_documents_the_ot_abandon_reason() -> None:
-    assert '("abandoned_ot")' in INCLUDE
+def test_include_documents_every_abort_reason() -> None:
+    handoff = (REPO_ROOT / "ktp_matchhandler_handoff.inc").read_text(encoding="utf-8")
+    reasons = set(re.findall(r'fire_match_aborted\([^;"]*"(\w+)"', SOURCE))
+    relocation = set(re.findall(r'handoff_(?:close|end_here)\("(\w+)"', handoff))
+    # CONTROL: both files yielded their reasons.
+    assert {"forcereset", "abandoned_ot"} <= reasons
+    assert {"relocated", "relocation_failed"} <= relocation
+    missing = {r for r in reasons | relocation if f'"{r}"' not in INCLUDE}
+    assert not missing, f"document these in ktp_matchhandler.inc: {sorted(missing)}"

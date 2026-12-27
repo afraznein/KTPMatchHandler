@@ -72,7 +72,6 @@ def test_the_start_epoch_is_read_before_activation(source):
 
 @pytest.mark.parametrize("func", [
     "task_roundlive_match_context",
-    "task_delayed_match_start_log",
     "cmd_test_fire_match_start_log",
 ])
 def test_every_match_start_emitter_carries_the_epoch(source, func):

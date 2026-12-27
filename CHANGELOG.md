@@ -34,6 +34,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
     Scores field shows the 1st half instead of "In Progress", as do the embeds sent while a
     2nd half moves to another server. The one posted as the 1st half ends is unchanged.
   - Logged as `event=PFN_CHANGELEVEL_CLOSE_EMPTY`.
+- **The reservation cache stays usable when the blocks have not changed for hours.** The file
+  was rewritten only when the blocks changed, so after 12 hours without a change a restart
+  during a site outage judged it stale and allowed pickups inside a block. It is now also
+  rewritten once the feed's `generated` has moved an hour past the one on disk.
+- **`.resvoverride off` works in chat.** Only the bare `.resvoverride` matched, so `off` could
+  only be given through `ktp_resv_override off`.
+
+### Changed
+
+- `ktp_matchhandler.inc` documents the four relocation abort reasons (`relocated`,
+  `relocation_failed`, `relocation_blocked`, `relocation_abandoned`). Comment only.
+- README: the bare word `cancel` is not an alias; it needs the `.` or `/`.
+- Removed a match-start task chain that nothing scheduled, and its task ids.
 
 ### Added
 

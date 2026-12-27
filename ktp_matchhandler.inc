@@ -27,7 +27,9 @@ forward ktp_match_end(const matchId[], const map[], MatchType:matchType, team1Sc
 // a .forcereset ("forcereset"), a pending second half dropped by a map change
 // or left with no players when its map ran out ("abandoned", "abandoned_pending"), a regulation half cut off by a map change
 // ("abandoned_regulation"), an OT round cut off by a map change
-// or left with no players before it started ("abandoned_ot"), or a 2nd half finished across a map change whose score
-// cannot be verified ("score_unverified"). None of these fires ktp_match_end, so a
+// or left with no players before it started ("abandoned_ot"), a 2nd half finished across a map change whose score
+// cannot be verified ("score_unverified"), or a pickup's 2nd half that had to leave a reserved server: claimed by
+// another one, where the same match id goes on ("relocated"), not claimed by any ("relocation_failed"), or moved here
+// and then blocked by a reservation ("relocation_blocked") or not started in time ("relocation_abandoned"). None of these fires ktp_match_end, so a
 // consumer that only scores results can ignore this one.
 forward ktp_match_aborted(const matchId[], const map[], MatchType:matchType, const reason[]);
