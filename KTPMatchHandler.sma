@@ -6516,8 +6516,9 @@ public plugin_init() {
     register_clcmd("say_team .tac",     "cmd_chat_toggle");
     register_clcmd("say /resume",       "cmd_chat_resume");
     register_clcmd("say_team /resume",  "cmd_chat_resume");
-    register_clcmd("say resume",        "cmd_chat_resume");
-    register_clcmd("say_team resume",   "cmd_chat_resume");
+    // The bare word only unpauses: in conversation on a free server it must not claim a moved half.
+    register_clcmd("say resume",        "cmd_chat_toggle");
+    register_clcmd("say_team resume",   "cmd_chat_toggle");
     register_clcmd("say .resume",       "cmd_chat_resume");
     register_clcmd("say_team .resume",  "cmd_chat_resume");
     register_clcmd("say /go",       "cmd_confirm_unpause");
@@ -8674,6 +8675,10 @@ public cmd_chat_toggle(id) {
 }
 
 public cmd_chat_resume(id) {
+    // Nothing here to unpause: .resume then claims a 2nd half moved from another server.
+    if (!g_isPaused && !g_countdownActive && !g_prePauseCountdown && handoff_takes_resume())
+        return cmd_handoff_resume(id);
+
     // Shorthand for owner to request unpause (same checks as above branch)
     return cmd_chat_toggle(id);
 }
@@ -12176,20 +12181,25 @@ stock enter_pending_phase(const initiator[]) {
 
 // ================= Server/RCON pause handlers =================
 public cmd_rcon_pause(id) {
+    if (id > 0 && !(get_user_flags(id) & ADMIN_RCON)) {
+        console_print(id, "[KTP] Access denied. Requires RCON admin.");
+        return PLUGIN_HANDLED;
+    }
+
     // Determine source and name
     new name[32];
     new source[32];
 
     if (id == 0) {
-        // Server console (id=0)
+        // Server console and rcon both arrive as id 0
         copy(name, charsmax(name), "Server");
         copy(source, charsmax(source), "server_console");
     } else if (is_user_connected(id)) {
-        // RCON from connected admin
+        // An admin in the game, from their own console
         get_user_name(id, name, charsmax(name));
         copy(source, charsmax(source), "rcon");
     } else {
-        // RCON from remote
+        // An admin still connecting
         copy(name, charsmax(name), "RCON");
         copy(source, charsmax(source), "rcon_remote");
     }

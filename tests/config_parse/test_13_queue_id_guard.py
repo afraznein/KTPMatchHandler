@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import re
 
-from .conftest import REPO_ROOT
-
-SOURCE = (REPO_ROOT / "KTPMatchHandler.sma").read_text(encoding="utf-8")
+from ._commands import SOURCE
 
 
 def _function_body(signature_prefix: str) -> str:
@@ -48,6 +46,8 @@ def test_every_registered_chat_command_is_refused_as_a_queue_id() -> None:
     registered = _registered_chat_words()
     # CONTROL: the derivation found the commands a captain actually types.
     assert {"confirm", "ready", "cancel", "ktp", "12man"} <= registered
+    # CONTROL: and the ones the includes add.
+    assert {"reserved", "resvoverride"} <= registered
     missing = registered - _reserved()
     assert not missing, f"add these to g_13ReservedWords: {sorted(missing)}"
 
