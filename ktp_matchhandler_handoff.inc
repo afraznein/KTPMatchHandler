@@ -34,6 +34,7 @@
 #define HO_FINAL_WAIT 30
 #define HO_ARRIVAL_WINDOW 900
 #define HO_AUTO_CLAIM_GAP 15
+#define HO_MANUAL_CLAIM_GAP 10
 #define HO_INFLIGHT_STALE 30
 #define HO_TIMEOUT 8
 // B will not claim with its own block starting this soon: a moved half must fit before it.
@@ -90,6 +91,7 @@ new g_hoEmbedAddr[HO_ADDR_SIZE];      // the first offer the embed last named
 
 new g_hoClaimInFlightAt;              // B's claim GET
 new g_hoLastAutoAt;
+new g_hoLastManualAt;
 new g_hoFrom[HO_LABEL_SIZE];          // B: where the moved half came from
 new g_hoClaimedAt;
 new g_hoH1Count1;                     // B: how many roster entries per team are first-half players
@@ -821,10 +823,7 @@ stock handoff_try_claim(id, bool:auto) {
         if (!auto) handoff_tell(id, "Moving a 2nd half here is not set up on this server.");
         return;
     }
-    if (resv_mode() != RESV_MODE_ENFORCE) {
-        if (!auto) handoff_tell(id, "Moving a 2nd half between servers is not switched on yet.");
-        return;
-    }
+    if (resv_mode() != RESV_MODE_ENFORCE) return;
     if (handoff_server_busy() || g_hoState != HO_NONE) {
         if (!auto) handoff_tell(id, "This server already has a match. Use a free server.");
         return;
@@ -844,6 +843,12 @@ stock handoff_try_claim(id, bool:auto) {
     if (auto) {
         if (g_hoLastAutoAt && now - g_hoLastAutoAt < HO_AUTO_CLAIM_GAP) return;
         g_hoLastAutoAt = now;
+    } else {
+        if (g_hoLastManualAt && now - g_hoLastManualAt < HO_MANUAL_CLAIM_GAP) {
+            handoff_tell(id, "Just checked for a moved match. Try again in a few seconds.");
+            return;
+        }
+        g_hoLastManualAt = now;
     }
 #if defined KTP_TEST_MODE
     if (g_hoTestNoNet) {
@@ -1495,10 +1500,6 @@ stock handoff_load_config() {
 
 stock handoff_register() {
     g_cvarHoMinRoster = register_cvar("ktp_handoff_min_roster", "3");
-    register_clcmd("say .resume", "cmd_handoff_resume");
-    register_clcmd("say_team .resume", "cmd_handoff_resume");
-    register_clcmd("say /resume", "cmd_handoff_resume");
-    register_clcmd("say_team /resume", "cmd_handoff_resume");
     register_concmd("ktp_handoff_status", "cmd_handoff_status", ADMIN_RCON, "- print this server's 2nd-half relocation state");
 #if defined KTP_TEST_MODE
     register_concmd("amx_ktp_test_handoff_offer", "cmd_test_handoff_offer", ADMIN_RCON,
@@ -1570,6 +1571,15 @@ public task_handoff_join(taskid) {
     handoff_try_claim(id, true);
 }
 
+// Untagged for the .sma, whose cmd_chat_resume owns the .resume strings: KTPAMXX ignores a
+// second handler for the same command. A half that already arrived gets its own answer.
+stock handoff_takes_resume() {
+    if (g_hoState == HO_B_INBOUND && g_secondHalfPending) return 1;
+    // Players are not told about moves until they are enforced.
+    if (resv_mode() != RESV_MODE_ENFORCE) return 0;
+    return handoff_server_busy() ? 0 : 1;
+}
+
 public cmd_handoff_resume(id) {
     if (g_hoState == HO_B_INBOUND && g_secondHalfPending) {
         client_print(id, print_chat, "[KTP] The moved 2nd half is already here. Type .ready when your team is in.");
@@ -1580,6 +1590,10 @@ public cmd_handoff_resume(id) {
 }
 
 public cmd_handoff_status(id) {
+    if (id > 0 && !(get_user_flags(id) & ADMIN_RCON)) {
+        console_print(id, "[KTP] Access denied. Requires RCON admin.");
+        return PLUGIN_HANDLED;
+    }
     new st[16];
     handoff_state_name(st, charsmax(st));
     new now = get_systime();
