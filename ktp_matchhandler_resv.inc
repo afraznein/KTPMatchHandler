@@ -1162,6 +1162,10 @@ public cmd_resv_reserved(id) {
 }
 
 public cmd_resv_status(id) {
+    if (id > 0 && !(get_user_flags(id) & ADMIN_RCON)) {
+        console_print(id, "[KTP] Access denied. Requires RCON admin.");
+        return PLUGIN_HANDLED;
+    }
     new now = resv_now();
     console_print(id, "[KTP] resv mode=%d enabled=%d configured=%d source=%s generated=%d age=%d trusted=%d blocks=%d ids=%d",
         resv_mode(), resv_enabled() ? 1 : 0, g_resvConfigured ? 1 : 0, g_resvSource[0] ? g_resvSource : "none",

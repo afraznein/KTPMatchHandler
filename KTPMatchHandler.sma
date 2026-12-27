@@ -75,7 +75,7 @@ new bool:g_hasDodxStatsNatives = false;
 // identical output as before this flag landed (verified at v0.10.122).
 
 #define PLUGIN_NAME    "KTP Match Handler"
-#define PLUGIN_VERSION "0.10.203"
+#define PLUGIN_VERSION "0.10.204"
 #define PLUGIN_AUTHOR  "Nein_"
 
 // Minutes per OT half (ruleset §1.10). Bounds exist because mp_timelimit 0 means
@@ -12132,6 +12132,11 @@ stock enter_pending_phase(const initiator[]) {
 
 // ================= Server/RCON pause handlers =================
 public cmd_rcon_pause(id) {
+    if (id > 0 && !(get_user_flags(id) & ADMIN_RCON)) {
+        console_print(id, "[KTP] Access denied. Requires RCON admin.");
+        return PLUGIN_HANDLED;
+    }
+
     // Determine source and name
     new name[32];
     new source[32];

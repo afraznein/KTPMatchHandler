@@ -1580,6 +1580,10 @@ public cmd_handoff_resume(id) {
 }
 
 public cmd_handoff_status(id) {
+    if (id > 0 && !(get_user_flags(id) & ADMIN_RCON)) {
+        console_print(id, "[KTP] Access denied. Requires RCON admin.");
+        return PLUGIN_HANDLED;
+    }
     new st[16];
     handoff_state_name(st, charsmax(st));
     new now = get_systime();
