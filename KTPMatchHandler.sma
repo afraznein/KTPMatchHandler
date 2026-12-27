@@ -443,9 +443,9 @@ new const g_13ReservedWords[][] = {
     "12man", "abort", "cancel", "cfg", "cmd", "cmds", "commands", "confirm", "draft",
     "draftot", "ext", "extend", "forcereset", "go", "h2restart", "ktp", "ktpot", "names", "no",
     "nodc", "notconfirm", "notready", "otbreak", "override_ready_limits", "pause", "prestatus",
-    "rdy", "ready", "resetnames", "restarthalf", "resume", "score", "scrim", "setallies",
-    "setaxis", "setstate", "skip", "status", "stopdc", "tac", "tactical", "tech", "technical",
-    "testmatch", "unready", "whoneedsready", "yes"
+    "rdy", "ready", "reserved", "resetnames", "restarthalf", "resume", "resvoverride", "score",
+    "scrim", "setallies", "setaxis", "setstate", "skip", "status", "stopdc", "tac", "tactical",
+    "tech", "technical", "testmatch", "unready", "whoneedsready", "yes"
 };
 
 // ---------- Force Reset Confirmation ----------
@@ -6575,8 +6575,9 @@ public plugin_init() {
     register_clcmd("say_team .tac",     "cmd_chat_toggle");
     register_clcmd("say /resume",       "cmd_chat_resume");
     register_clcmd("say_team /resume",  "cmd_chat_resume");
-    register_clcmd("say resume",        "cmd_chat_resume");
-    register_clcmd("say_team resume",   "cmd_chat_resume");
+    // The bare word only unpauses: in conversation on a free server it must not claim a moved half.
+    register_clcmd("say resume",        "cmd_chat_toggle");
+    register_clcmd("say_team resume",   "cmd_chat_toggle");
     register_clcmd("say .resume",       "cmd_chat_resume");
     register_clcmd("say_team .resume",  "cmd_chat_resume");
     register_clcmd("say /go",       "cmd_confirm_unpause");
@@ -8733,6 +8734,10 @@ public cmd_chat_toggle(id) {
 }
 
 public cmd_chat_resume(id) {
+    // Nothing here to unpause: .resume then claims a 2nd half moved from another server.
+    if (!g_isPaused && !g_countdownActive && !g_prePauseCountdown && handoff_takes_resume())
+        return cmd_handoff_resume(id);
+
     // Shorthand for owner to request unpause (same checks as above branch)
     return cmd_chat_toggle(id);
 }
@@ -12230,6 +12235,11 @@ stock enter_pending_phase(const initiator[]) {
 
 // ================= Server/RCON pause handlers =================
 public cmd_rcon_pause(id) {
+    if (id > 0 && !(get_user_flags(id) & ADMIN_RCON)) {
+        console_print(id, "[KTP] Access denied. Requires RCON admin.");
+        return PLUGIN_HANDLED;
+    }
+
     // Determine source and name
     new name[32];
     new source[32];

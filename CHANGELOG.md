@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **`.resume` on a free server claims a moved 2nd half.** The relocation messages and the
+  README say to type it, but the pause handler had already taken the command, so the player
+  was told tactical pauses are disabled. `.resume` and `/resume` now go to the claim when
+  nothing is paused, no pause countdown is running and no match is live or pending here.
+  With a match or a pause they do what they did before, and so does the bare word `resume`
+  everywhere. The claim still needs `ktp_resv_mode 2`; below that the player is told moves
+  are not switched on yet, or not set up on this server.
+- **`reserved` and `resvoverride` are refused as a 1.3 Queue ID**, like every other command
+  word.
 - **A match everyone left at halftime closes at the next map timelimit instead of staying
   pending until the nightly restart.** When the timelimit runs out on a 2nd-half or OT
   ready-up, the map still reloads with the match pending if anyone is there to play it: a
@@ -52,6 +61,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   allowed, so Tier 2 can prove a block refuses a pickup, an expired block allows it, and
   audit mode logs `RESV_WOULD_REFUSE` but allows. Compiled only with `KTP_TEST_MODE`; the
   production build is unchanged. Ships in the first release after 0.10.203.
+
+---
+
+## [0.10.204] - 2026-12-27 (release branch)
+
+Cut from the 0.10.203 build commit on `release/0.10.204`, so it holds this entry only and
+nothing from `[Unreleased]`. The next version released from `main` is 0.10.205 or later.
+
+### Fixed
+
+- **Admin commands check the caller's access themselves.** Server console and rcon use is
+  unchanged.
 
 ---
 
