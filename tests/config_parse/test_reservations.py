@@ -102,6 +102,39 @@ def test_cache_is_trusted_for_max_age_then_fails_open(sim) -> None:
     assert not trusted(gen + 13 * 3600)
 
 
+def test_the_cache_file_is_refreshed_hourly_even_when_the_blocks_do_not_change(sim) -> None:
+    gen = 1_000_000
+    due = lambda new_gen, sig=7, known=True: sim.call(
+        "resv_cache_write_due", [known, sig, 7, new_gen, gen])
+    assert due(gen, known=False)        # nothing written by this process yet
+    assert due(gen + 180, sig=8)        # the blocks changed
+    assert not due(gen + 180)           # an ordinary poll writes nothing
+    assert not due(gen + 3599)
+    assert due(gen + 3600)
+    assert due(gen - 3600)              # the site clock was put back
+
+
+def test_the_cache_write_uses_that_decision_and_records_what_it_wrote() -> None:
+    body = _body(INC, "stock resv_write_cache(")
+    gate = ("if (!resv_cache_write_due(g_resvCacheSigSet, sig, g_resvCacheSig, "
+            "g_resvGenerated, g_resvCacheGenerated)) return;")
+    assert body.count("return;") == 2   # this gate and the failed open
+    assert body.index(gate) < body.index("fopen(")
+    assert body.index("fputs(fp, body);") < body.index("g_resvCacheGenerated = g_resvGenerated;")
+
+
+def test_resvoverride_takes_its_argument_in_chat() -> None:
+    hook = _body(SMA, "stock handle_say_command(")
+    m = re.search(
+        r'if \(equali\(args, "/resvoverride", (\d+)\) \|\| equali\(args, "\.resvoverride", (\d+)\)\) \{\s*'
+        r"if \(strlen\(args\) == (\d+) \|\| args\[(\d+)\] == ' '\) \{\s*return cmd_resv_override\(id\);",
+        hook)
+    assert m, "the say hook must route .resvoverride, with or without an argument"
+    assert {int(n) for n in m.groups()} == {len(".resvoverride")}
+    # An exact-text registration never sees the argument, so it must not own the command.
+    assert not re.search(r'register_clcmd\("say(?:_team)? [./]resvoverride"', INC + SMA)
+
+
 def test_no_data_is_never_trusted(sim) -> None:
     assert not sim.call("resv_age_trusted", [0, 1_000_000, 43200])
 
@@ -243,9 +276,7 @@ def test_failed_fetches_keep_the_list_and_only_a_site_answer_is_cached() -> None
     assert "if (bytes >= RESV_BODY_SIZE - 1) {" in cb
 
 
-def test_cache_is_rewritten_only_when_the_reservations_change() -> None:
-    write = _body(INC, "stock resv_write_cache(const body[]) {")
-    assert write.index("if (g_resvCacheSigSet && sig == g_resvCacheSig) return;") < write.index("fopen(")
+def test_the_cache_hash_ignores_the_generated_line() -> None:
     sig = _body(INC, "stock resv_body_sig(const body[]) {")
     assert '"generated "' in sig
 

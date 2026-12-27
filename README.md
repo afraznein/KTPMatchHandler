@@ -374,7 +374,7 @@ editing the source. Intended for solo go-live validation, not routine play.
 
 #### Additional Aliases
 All commands also work with the `/` prefix and some have additional forms:
-- `pause`, `resume`, `confirm`, `cancel`, `status` (without prefix)
+- `pause`, `resume`, `confirm`, `status` (without prefix). `cancel` needs the `.` or `/`
 - `/tactical`, `.tactical` (same as `.pause` — and disabled with it)
 - `/technical` (same as `.tech`)
 

@@ -11,6 +11,7 @@
 #define RESV_MODE_OFF 0
 #define RESV_MODE_AUDIT 1
 #define RESV_MODE_ENFORCE 2
+#define RESV_CACHE_REFRESH 3600
 
 #define RESV_ALLOW 0
 #define RESV_ALLOW_BOOKED 1
@@ -104,6 +105,7 @@ new g_resvOverrideMid[RESV_MID_SIZE];
 
 new g_resvCacheSig;                  // content hash of the body last written to disk; 0 = none this process
 new bool:g_resvCacheSigSet = false;
+new g_resvCacheGenerated;            // `generated` of the body last written to disk
 
 new g_resvAuditPostKey[RESV_MID_SIZE + 8];
 new g_resvAuditPostAt;
@@ -703,11 +705,16 @@ stock resv_body_sig(const body[]) {
     return h;
 }
 
-// Disk is written only when the reservations changed: a synchronous write on the game
-// thread every poll on every server is a stall risk for nothing.
+// Not on every poll: a synchronous write on the game thread is a stall risk. But a restart
+// judges the file by its own `generated`, so unchanged blocks still need an hourly refresh.
+stock bool:resv_cache_write_due(bool:written, sig, writtenSig, generated, writtenGenerated) {
+    if (!written || sig != writtenSig) return true;
+    return (generated - writtenGenerated >= RESV_CACHE_REFRESH || writtenGenerated - generated >= RESV_CACHE_REFRESH);
+}
+
 stock resv_write_cache(const body[]) {
     new sig = resv_body_sig(body);
-    if (g_resvCacheSigSet && sig == g_resvCacheSig) return;
+    if (!resv_cache_write_due(g_resvCacheSigSet, sig, g_resvCacheSig, g_resvGenerated, g_resvCacheGenerated)) return;
     new path[192];
     resv_cache_path(path, charsmax(path));
     new fp = fopen(path, "wt");
@@ -722,6 +729,7 @@ stock resv_write_cache(const body[]) {
     fclose(fp);
     g_resvCacheSig = sig;
     g_resvCacheSigSet = true;
+    g_resvCacheGenerated = g_resvGenerated;
 }
 
 // Reads a whole file into g_resvBody. Returns bytes read, or -1 when absent or too big.
@@ -896,10 +904,7 @@ stock resv_register() {
 
     register_concmd("ktp_resv_override", "cmd_resv_override", ADMIN_RCON, "[off] - lift the active match reservation on this server until its block ends");
     register_concmd("ktp_resv_status", "cmd_resv_status", ADMIN_RCON, "- print this server's match reservation state");
-    register_clcmd("say .resvoverride", "cmd_resv_override");
-    register_clcmd("say_team .resvoverride", "cmd_resv_override");
-    register_clcmd("say /resvoverride", "cmd_resv_override");
-    register_clcmd("say_team /resvoverride", "cmd_resv_override");
+    // .resvoverride takes an argument, so the .sma's say hook routes it.
     register_clcmd("say .reserved", "cmd_resv_reserved");
     register_clcmd("say_team .reserved", "cmd_resv_reserved");
     register_clcmd("say /reserved", "cmd_resv_reserved");

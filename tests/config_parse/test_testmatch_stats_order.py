@@ -85,8 +85,6 @@ def test_testmatch_teardown_cancels_deferred_context_reopeners():
 
     assert body.index("g_awaitingRoundLive = false;") < pause
     assert body.index("remove_task(g_taskRoundLiveTimeoutId);") < pause
-    assert body.index("remove_task(g_taskSetMatchIdId);") < pause
-    assert body.index("remove_task(g_taskMatchStartLogId);") < pause
 
 
 def test_final_stats_and_ac_tail_keep_native_match_context_until_drained():

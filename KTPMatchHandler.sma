@@ -443,9 +443,9 @@ new const g_13ReservedWords[][] = {
     "12man", "abort", "cancel", "cfg", "cmd", "cmds", "commands", "confirm", "draft",
     "draftot", "ext", "extend", "forcereset", "go", "h2restart", "ktp", "ktpot", "names", "no",
     "nodc", "notconfirm", "notready", "otbreak", "override_ready_limits", "pause", "prestatus",
-    "rdy", "ready", "resetnames", "restarthalf", "resume", "score", "scrim", "setallies",
-    "setaxis", "setstate", "skip", "status", "stopdc", "tac", "tactical", "tech", "technical",
-    "testmatch", "unready", "whoneedsready", "yes"
+    "rdy", "ready", "reserved", "resetnames", "restarthalf", "resume", "resvoverride", "score",
+    "scrim", "setallies", "setaxis", "setstate", "skip", "status", "stopdc", "tac", "tactical",
+    "tech", "technical", "testmatch", "unready", "whoneedsready", "yes"
 };
 
 // ---------- Force Reset Confirmation ----------
@@ -524,7 +524,7 @@ new const LOCALINFO_OT_STATE[]     = "_ktp_otst";     // "techA,techX,side" (OT 
 // Persistent roster keys (survives map changes)
 new const LOCALINFO_ROSTER1[]      = "_ktp_r1";       // Team 1 roster key prefix: _ktp_r1_<i> = "name|sid" (chunked; whole-team values blew the 127-byte info cap)
 new const LOCALINFO_ROSTER2[]      = "_ktp_r2";       // Team 2 roster key prefix: _ktp_r2_<i> = "name|sid"
-new const LOCALINFO_HANDOFF_IN[]  = "_ktp_hin";      // A 2nd half moved here: "<handoff id>|<claimed epoch>|<source label>"
+new const LOCALINFO_HANDOFF_IN[]  = "_ktp_hin";      // A 2nd half moved here: "id|claimed_at|h1count1|h1count2|from"
 new const LOCALINFO_HALF_MINUTES[] = "_ktp_hmin";    // Half length a moved 2nd half carries (12man/scrim duration is otherwise a global)
 
 // ---------- Match ID System ----------
@@ -847,13 +847,11 @@ new g_taskScoreRestoreId = 55613;           // Task ID for delayed score restora
 // Set by cmd_ready, consumed by task_apply_match_config_and_start: the restore delay must read
 // the mp_clan_timer the map config sets, not the one in effect when .ready lands.
 new bool:g_scoreRestoreAfterConfig = false;
-new g_taskMatchStartLogId = 55614;          // Task ID for delayed KTP_MATCH_START logging to HLStatsX
-new bool:g_matchStartLogFired = false;      // One-shot guard: prevents task_delayed_match_start_log from firing multiple times
+new bool:g_matchStartLogFired = false;      // One-shot guard: one KTP_MATCH_START per half
 new g_taskHalftimeWatchdogId = 55615;       // Task ID for halftime changelevel watchdog
 new g_taskGeneralWatchdogId = 55616;        // Task ID for general (no-match) changelevel watchdog
 new g_taskIdleHintId = 55619;               // Task ID for idle command hint
 new g_task13InputTimeoutId = 55627;         // Task ID for 1.3 Community Queue ID input timeout
-new g_taskSetMatchIdId = 55620;             // Task ID for delayed dodx_set_match_id after round restart
 new g_taskDeferredStatsId = 55621;          // Task ID for deferred stats flush/reset (phase 1, 0.1s)
 new g_taskDeferredDiscordFwdId = 55622;     // Task ID for deferred Discord + forward (phase 2, 0.2s)
 new g_deferredDiscordFwdCount = 0;          // Fire counter (0.10.137 was bool guard; promoted to int 0.10.138
@@ -1939,11 +1937,6 @@ stock start_periodic_score_save() {
     log_ktp("event=PERIODIC_SCORE_SAVE_STARTED initial_delay=2s interval=120s half=%d", g_currentHalf);
 }
 
-// Stop periodic score saving
-stock stop_periodic_score_save() {
-    remove_task(g_taskScoreSaveId);
-}
-
 // The 2nd-half scoreboard now carries the first half: Allies is team 2, Axis team 1.
 stock set_reg_score_base() {
     g_regScoreBase[1] = g_firstHalfScore[2];
@@ -2082,8 +2075,6 @@ stock ktp_await_initial_roundlive(const halfText[]) {
 
     g_awaitingRoundLive = true;
     g_matchStartLogFired = false;
-    remove_task(g_taskSetMatchIdId);
-    remove_task(g_taskMatchStartLogId);
 
     // Go-live is the first RoundState=1 after the clan restart's round reset.
     g_roundResetSeen = false;
@@ -2104,53 +2095,6 @@ stock schedule_score_restoration() {
     new Float:delay = ktp_clan_restart_wait_secs(SCORE_RESTORE_MARGIN_SECS);
     set_task(delay, "task_delayed_score_restore", g_taskScoreRestoreId);
     log_ktp("event=SCORE_RESTORE_SCHEDULED delay=%.1fs", delay);
-}
-
-// Delayed KTP_MATCH_START logging for HLStatsX
-// The UDP log isn't sent correctly when log_message() is called immediately after dodx_flush_all_stats()
-// due to engine state timing issues. Adding a small delay allows the engine to stabilize.
-public task_delayed_match_start_log() {
-    // Same refusal as task_roundlive_match_context, because this is an independent
-    // emitter of KTP_MATCH_START -- guarding only the other one leaves the hole open
-    // on whichever path happens to run. See there for why an empty id is worse than
-    // an absent one.
-    if (!g_delayedMatchId[0]) {
-        log_ktp("event=MATCH_START_REFUSED reason='empty_match_id' map=%s half=%s path=delayed",
-                g_delayedMap, g_delayedHalf);
-        return;
-    }
-
-    // One-shot guard: prevent rapid-fire if engine reentrancy causes multiple task fires
-    if (g_matchStartLogFired) return;
-    g_matchStartLogFired = true;
-
-    log_message("KTP_MATCH_START (matchid ^"%s^") (map ^"%s^") (half ^"%s^") (type ^"%d^") (event_epoch ^"%d^")", g_delayedMatchId, g_delayedMap, g_delayedHalf, _:g_matchType, get_systime());
-    log_ktp("event=DELAYED_MATCH_START_LOG matchid=%s map=%s half=%s type=%d", g_delayedMatchId, g_delayedMap, g_delayedHalf, _:g_matchType);
-}
-
-// Delayed dodx_set_match_id after round restart
-// Called 1.5s after mp_clan_restartround 1 to ensure the round has restarted
-// and no countdown kills are tagged with the match_id.
-public task_delayed_set_match_id() {
-    #if defined HAS_DODX
-    if (g_hasDodxStatsNatives) {
-        ktp_set_match_context(g_delayedMatchId);
-        log_ktp("event=MATCH_ID_SET_DELAYED match_id=%s", g_delayedMatchId);
-    }
-    #endif
-}
-
-// Schedule delayed KTP_MATCH_START log (called after stats flush)
-stock schedule_match_start_log(const matchId[], const map[], const halfText[]) {
-    copy(g_delayedMatchId, charsmax(g_delayedMatchId), matchId);
-    copy(g_delayedMap, charsmax(g_delayedMap), map);
-    copy(g_delayedHalf, charsmax(g_delayedHalf), halfText);
-    g_matchStartLogFired = false;  // Reset one-shot guard for new schedule
-    remove_task(g_taskMatchStartLogId);
-    // 2.0s delay: fires 0.5s after dodx_set_match_id (1.5s) to ensure match context
-    // is set before the HLStatsX daemon receives KTP_MATCH_START.
-    // Gap increased from 0.1s to 0.5s — under load both tasks could coalesce in same frame.
-    set_task(2.0, "task_delayed_match_start_log", g_taskMatchStartLogId);
 }
 
 // =============== Round-State Filtering for Stats Accuracy ===============
@@ -2270,10 +2214,7 @@ stock ktp_activate_initial_roundlive_stats() {
     ktp_set_match_context(g_delayedMatchId);
     log_ktp("event=MATCH_ID_SET_ROUNDLIVE match_id=%s", g_delayedMatchId);
 
-    // Raise the stats plugin's shot diagnostics here, not in
-    // task_delayed_set_match_id: that task is defined and its id is removed in
-    // three places, but nothing ever schedules it, so it is dead code. This is
-    // the authoritative activation boundary its own comment describes.
+    // Raised here because this is where a half's stats go live.
     ktp_apply_shot_detail(true);
 
     // Pin pdata deaths + the dodx observed counter to 0 for everyone at
@@ -9377,6 +9318,13 @@ stock handle_say_command(id, bool:teamOnly) {
         }
     }
 
+    // Takes an optional "off", so it routes through here too
+    if (equali(args, "/resvoverride", 13) || equali(args, ".resvoverride", 13)) {
+        if (strlen(args) == 13 || args[13] == ' ') {
+            return cmd_resv_override(id);
+        }
+    }
+
     return PLUGIN_CONTINUE;
 }
 
@@ -10616,8 +10564,6 @@ stock execute_force_reset(id, const name[], const sid[], const ip[]) {
 
     // Clear remaining tasks that could fire after reset and interfere with new matches
     remove_task(g_taskScoreRestoreId);
-    remove_task(g_taskMatchStartLogId);
-    remove_task(g_taskSetMatchIdId);
     remove_task(g_taskMatchConfigApplyId);
     remove_task(g_taskDeferredStatsId);
     remove_task(g_taskDeferredDiscordFwdId);
@@ -13024,8 +12970,6 @@ public cmd_test_end_match(id) {
     // the live flag false below is not sufficient to keep teardown quiescent.
     g_awaitingRoundLive = false;
     remove_task(g_taskRoundLiveTimeoutId);
-    remove_task(g_taskSetMatchIdId);
-    remove_task(g_taskMatchStartLogId);
 
     // Match production's ktp_match_teardown_notify ordering exactly: weapon
     // accumulators must flush while the daemon still holds match_id + half.
