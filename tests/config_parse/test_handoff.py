@@ -369,7 +369,7 @@ def test_tick_rearms_every_map_and_b_reads_the_half_length_back() -> None:
 
 def test_b_never_claims_outside_enforce_or_while_busy() -> None:
     send = _body(INC, "stock handoff_try_claim(id, bool:auto) {")
-    order = [send.index(s) for s in ("if (resv_mode() != RESV_MODE_ENFORCE) {",
+    order = [send.index(s) for s in ("if (resv_mode() != RESV_MODE_ENFORCE) return;",
                                      "if (handoff_server_busy() || g_hoState != HO_NONE) {",
                                      "if (handoff_blocked_here()) {", "curl_easy_perform(")]
     assert order == sorted(order)

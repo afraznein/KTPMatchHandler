@@ -12245,15 +12245,15 @@ public cmd_rcon_pause(id) {
     new source[32];
 
     if (id == 0) {
-        // Server console (id=0)
+        // Server console and rcon both arrive as id 0
         copy(name, charsmax(name), "Server");
         copy(source, charsmax(source), "server_console");
     } else if (is_user_connected(id)) {
-        // RCON from connected admin
+        // An admin in the game, from their own console
         get_user_name(id, name, charsmax(name));
         copy(source, charsmax(source), "rcon");
     } else {
-        // RCON from remote
+        // An admin still connecting
         copy(name, charsmax(name), "RCON");
         copy(source, charsmax(source), "rcon_remote");
     }

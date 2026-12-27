@@ -34,6 +34,7 @@
 #define HO_FINAL_WAIT 30
 #define HO_ARRIVAL_WINDOW 900
 #define HO_AUTO_CLAIM_GAP 15
+#define HO_MANUAL_CLAIM_GAP 10
 #define HO_INFLIGHT_STALE 30
 #define HO_TIMEOUT 8
 // B will not claim with its own block starting this soon: a moved half must fit before it.
@@ -90,6 +91,7 @@ new g_hoEmbedAddr[HO_ADDR_SIZE];      // the first offer the embed last named
 
 new g_hoClaimInFlightAt;              // B's claim GET
 new g_hoLastAutoAt;
+new g_hoLastManualAt;
 new g_hoFrom[HO_LABEL_SIZE];          // B: where the moved half came from
 new g_hoClaimedAt;
 new g_hoH1Count1;                     // B: how many roster entries per team are first-half players
@@ -821,10 +823,7 @@ stock handoff_try_claim(id, bool:auto) {
         if (!auto) handoff_tell(id, "Moving a 2nd half here is not set up on this server.");
         return;
     }
-    if (resv_mode() != RESV_MODE_ENFORCE) {
-        if (!auto) handoff_tell(id, "Moving a 2nd half between servers is not switched on yet.");
-        return;
-    }
+    if (resv_mode() != RESV_MODE_ENFORCE) return;
     if (handoff_server_busy() || g_hoState != HO_NONE) {
         if (!auto) handoff_tell(id, "This server already has a match. Use a free server.");
         return;
@@ -844,6 +843,12 @@ stock handoff_try_claim(id, bool:auto) {
     if (auto) {
         if (g_hoLastAutoAt && now - g_hoLastAutoAt < HO_AUTO_CLAIM_GAP) return;
         g_hoLastAutoAt = now;
+    } else {
+        if (g_hoLastManualAt && now - g_hoLastManualAt < HO_MANUAL_CLAIM_GAP) {
+            handoff_tell(id, "Just checked for a moved match. Try again in a few seconds.");
+            return;
+        }
+        g_hoLastManualAt = now;
     }
 #if defined KTP_TEST_MODE
     if (g_hoTestNoNet) {
@@ -1570,6 +1575,8 @@ public task_handoff_join(taskid) {
 // second handler for the same command. A half that already arrived gets its own answer.
 stock handoff_takes_resume() {
     if (g_hoState == HO_B_INBOUND && g_secondHalfPending) return 1;
+    // Players are not told about moves until they are enforced.
+    if (resv_mode() != RESV_MODE_ENFORCE) return 0;
     return handoff_server_busy() ? 0 : 1;
 }
 

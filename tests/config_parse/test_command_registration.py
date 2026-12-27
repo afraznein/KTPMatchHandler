@@ -84,6 +84,8 @@ class _ResumeSim(Sim):
     def native(self, name, args):
         if name in ("cmd_chat_toggle", "cmd_handoff_resume"):
             return name
+        if name == "resv_mode":
+            return self.mode
         return super().native(name, args)
 
 
@@ -94,9 +96,10 @@ def merged(tmp_path_factory):
     return Source(path)
 
 
-def _resume(merged, state=NONE, **flags) -> str:
+def _resume(merged, state=NONE, mode=2, **flags) -> str:
     sim = _ResumeSim(merged)
-    sim._funcs.update(cmd_chat_toggle=None, cmd_handoff_resume=None)
+    sim.mode = mode
+    sim._funcs.update(cmd_chat_toggle=None, cmd_handoff_resume=None, resv_mode=None)
     sim.g.update(g_isPaused=False, g_countdownActive=False, g_prePauseCountdown=False,
                  g_matchLive=False, g_matchPending=False, g_preStartPending=False,
                  g_secondHalfPending=False, g_hoState=state)
@@ -122,6 +125,12 @@ def test_resume_on_a_free_server_claims_the_moved_half(merged) -> None:
     assert _resume(merged) == "cmd_handoff_resume"
 
 
+@pytest.mark.parametrize("mode", [0, 1])
+def test_resume_on_a_free_server_says_nothing_of_moves_until_they_are_enforced(merged, mode) -> None:
+    assert _resume(merged, mode=mode) == "cmd_chat_toggle"
+    assert "is not switched on yet" not in SOURCE
+
+
 def test_resume_after_the_half_arrived_gets_the_handoff_answer(merged) -> None:
     assert _resume(merged, INBOUND, g_secondHalfPending=True, g_matchPending=True) == "cmd_handoff_resume"
 
@@ -140,3 +149,52 @@ def test_resume_after_the_half_arrived_gets_the_handoff_answer(merged) -> None:
 ])
 def test_resume_still_unpauses_whenever_there_is_a_match_or_a_pause(merged, flags) -> None:
     assert _resume(merged, **flags) == "cmd_chat_toggle"
+
+
+# ------------------------------------------------------- claim rate
+
+class _ClaimSim(Sim):
+    """handoff_try_claim up to the request: an accepted claim moves its timestamp."""
+
+    ANSWERS = {"handoff_enabled": 1, "resv_mode": 2, "handoff_server_busy": 0,
+               "handoff_blocked_here": 0, "get_user_authid": 0, "resv_sid_tail": 1,
+               "resv_id_shape_ok": 1}
+
+    def __init__(self, source):
+        super().__init__(source)
+        self.told = []
+        self._funcs.update(dict.fromkeys([*self.ANSWERS, "handoff_tell"]))
+        self.g.update(g_hoClaimInFlightAt=0, g_hoState=NONE)
+
+    def native(self, name, args):
+        if name == "handoff_tell":
+            self.told.append(args[1])
+            return 0
+        if name in self.ANSWERS:
+            return self.ANSWERS[name]
+        return super().native(name, args)
+
+    def claim(self, at, player=1, auto=False) -> bool:
+        self.now = at
+        key = "g_hoLastAutoAt" if auto else "g_hoLastManualAt"
+        before = self.g[key]
+        self.call("handoff_try_claim", [player, auto])
+        return self.g[key] != before
+
+
+def test_typed_claims_are_spaced_out_per_server(merged) -> None:
+    sim = _ClaimSim(merged)
+    gap = merged.defines["HO_MANUAL_CLAIM_GAP"]
+    assert 0 < gap <= merged.defines["HO_AUTO_CLAIM_GAP"]
+    assert sim.claim(100)
+    assert not sim.told
+    assert not sim.claim(100 + gap - 1)
+    assert not sim.claim(100 + gap - 1, player=2)   # per server, not per player
+    assert len(sim.told) == 2                       # and the player hears why
+    assert sim.claim(100 + gap)
+
+
+def test_an_automatic_claim_does_not_hold_back_a_typed_one(merged) -> None:
+    sim = _ClaimSim(merged)
+    assert sim.claim(100, auto=True)
+    assert sim.claim(101)

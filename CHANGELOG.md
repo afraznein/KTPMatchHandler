@@ -12,11 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **`.resume` on a free server claims a moved 2nd half.** The relocation messages and the
   README say to type it, but the pause handler had already taken the command, so the player
-  was told tactical pauses are disabled. `.resume` and `/resume` now go to the claim when
-  nothing is paused, no pause countdown is running and no match is live or pending here.
-  With a match or a pause they do what they did before, and so does the bare word `resume`
-  everywhere. The claim still needs `ktp_resv_mode 2`; below that the player is told moves
-  are not switched on yet, or not set up on this server.
+  was told tactical pauses are disabled. With `ktp_resv_mode 2`, `.resume` and `/resume` now
+  go to the claim when nothing is paused, no pause countdown is running and no match is live
+  or pending here. With a match or a pause, or in a lower mode, they do what they did before,
+  and so does the bare word `resume` everywhere. Typed claims are limited to one per 10
+  seconds per server.
 - **`reserved` and `resvoverride` are refused as a 1.3 Queue ID**, like every other command
   word.
 - **A match everyone left at halftime closes at the next map timelimit instead of staying
