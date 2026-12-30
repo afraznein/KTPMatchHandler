@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+---
+
+## [0.10.205] - 2026-12-30
+
 ### Fixed
 
 - **`.resume` on a free server claims a moved 2nd half.** The relocation messages and the
@@ -73,7 +77,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   reservation pickup gate (`resv_gate`) for that type and prints whether the start is
   allowed, so Tier 2 can prove a block refuses a pickup, an expired block allows it, and
   audit mode logs `RESV_WOULD_REFUSE` but allows. Compiled only with `KTP_TEST_MODE`; the
-  production build is unchanged. Ships in the first release after 0.10.203.
+  production build is unchanged.
 
 ---
 
